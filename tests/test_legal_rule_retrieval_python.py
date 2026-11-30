@@ -3,8 +3,9 @@
 import json
 import tempfile
 import threading
+import time
 import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
@@ -38,6 +39,11 @@ class DirectRunnerTests(unittest.TestCase):
             client = ChatClient(f'http://127.0.0.1:{server.server_port}/v1', 'mock',
                                 max_tokens=512)
             client.complete([{'role': 'user', 'content': 'Find a law', 'reasoning_content': ''}])
+            for thinking in (True, False):
+                configured = ChatClient(f'http://127.0.0.1:{server.server_port}/v1', 'mock',
+                                        extra_body={'chat_template_kwargs': {
+                                            'thinking': thinking}})
+                configured.complete([{'role': 'user', 'content': 'Find a law'}])
         finally:
             server.shutdown()
             thread.join()
@@ -49,6 +55,17 @@ class DirectRunnerTests(unittest.TestCase):
         self.assertIn('submit_rules', names)
         self.assertEqual(len(names), 12)
         self.assertNotIn('reasoning_content', received[0]['messages'][0])
+        self.assertNotIn('chat_template_kwargs', received[0])
+        self.assertIs(received[1]['chat_template_kwargs']['thinking'], True)
+        self.assertIs(received[2]['chat_template_kwargs']['thinking'], False)
+        self.assertEqual(received[1]['model'], 'mock')
+        self.assertEqual(received[2]['tool_choice'], 'auto')
+
+    def test_chat_extra_body_cannot_override_tool_loop_fields(self):
+        with self.assertRaisesRegex(ValueError, 'cannot override: messages'):
+            ChatClient('http://localhost/v1', 'mock', extra_body={'messages': []})
+        with self.assertRaisesRegex(ValueError, 'JSON object'):
+            ChatClient('http://localhost/v1', 'mock', extra_body=['thinking'])
 
     def test_benchmark_loads_document_corpus_once_and_limits_faiss_threads(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -67,12 +84,14 @@ class DirectRunnerTests(unittest.TestCase):
             ])
             with patch('legal_rule_retrieval.python_runner.ChatClient', return_value=scripted), \
                     patch('legal_rule_retrieval.python_runner.APIEmbedder',
-                          return_value=FakeEmbedder()), \
+                          return_value=FakeEmbedder()) as embedder_class, \
                     patch('legal_rule_retrieval.python_runner.faiss.omp_set_num_threads') as set_threads:
                 summary = run_benchmark(tasks, root / 'results.jsonl', corpus_dir=corpus,
                                         workspace_root=root / 'work', base_url='http://localhost/v1',
                                         model='mock', search_threads=1)
             set_threads.assert_called_once_with(1)
+            self.assertEqual(embedder_class.call_args.args[:2],
+                             (None, 'fake'))
             self.assertEqual(summary['statuses']['submitted'], 1)
             self.assertEqual(summary['micro_f1'], 1.0)
             result = json.loads((root / 'results.jsonl').read_text(encoding='utf-8').strip())
@@ -81,6 +100,90 @@ class DirectRunnerTests(unittest.TestCase):
             self.assertEqual(result['correct_answers'], [
                 'Điều 114 Luật Tố tụng hành chính 2010'])
             self.assertEqual(result['incorrect_answers'], [])
+
+    def test_multiple_judgments_run_in_processes_with_one_corpus_service(self):
+        active = [0, 0]
+        lock = threading.Lock()
+        chat_requests = []
+        embedding_requests = []
+        citation = 'Điều 114 Luật Tố tụng hành chính 2010'
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                if self.path.endswith('/embeddings'):
+                    with lock:
+                        embedding_requests.append(request)
+                    response = {'data': [
+                        {'index': index, 'embedding': [1.0, 0.0, 0.0, 0.0]}
+                        for index, _ in enumerate(request['input'])]}
+                else:
+                    with lock:
+                        active[0] += 1
+                        active[1] = max(active)
+                        chat_requests.append(request)
+                    time.sleep(0.3)
+                    with lock:
+                        active[0] -= 1
+                    action = ('submit_rules' if request['messages'][-1]['role'] == 'tool'
+                              else 'search_legal_rules')
+                    arguments = ({'rule_ids': [citation]} if action == 'submit_rules'
+                                 else {'query': 'Luật Tố tụng hành chính', 'top_k': 1})
+                    response = {'choices': [{'message': {'role': 'assistant',
+                        'content': '', 'tool_calls': [{'id': 'call_1', 'type': 'function',
+                        'function': {'name': action,
+                                     'arguments': json.dumps(arguments)}}]}}]}
+                payload = json.dumps(response).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *_):
+                pass
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                corpus = root / 'corpus'
+                corpus.mkdir()
+                make_corpus(corpus)
+                tasks = root / 'tasks.jsonl'
+                tasks.write_text(''.join(json.dumps({
+                    'id': str(index), 'input': f'Find law for case {index}',
+                    'expected_answer': [citation]}, ensure_ascii=False) + '\n'
+                    for index in range(2)), encoding='utf-8')
+                base_url = f'http://127.0.0.1:{server.server_port}/v1'
+                result_path = root / 'results.jsonl'
+                conversation_path = root / 'conversations.jsonl'
+                summary = run_benchmark(
+                    tasks, result_path, corpus_dir=corpus, workspace_root=root / 'work',
+                    base_url=base_url, embedding_base_url=base_url, model='mock',
+                    embedding_model='served-alias',
+                    conversation_output=conversation_path, workers=2,
+                    chat_extra_body={'chat_template_kwargs': {'thinking': False}})
+                results = [json.loads(line) for line in result_path.read_text(
+                    encoding='utf-8').splitlines()]
+                conversations = [json.loads(line) for line in conversation_path.read_text(
+                    encoding='utf-8').splitlines()]
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+        self.assertEqual(summary['statuses']['submitted'], 2)
+        self.assertEqual({row['id'] for row in results}, {'0', '1'})
+        self.assertEqual({row['id'] for row in conversations}, {'0', '1'})
+        self.assertEqual([row['metrics']['f1'] for row in results], [1.0, 1.0])
+        self.assertGreaterEqual(active[1], 2)
+        self.assertTrue(all(request['chat_template_kwargs']['thinking'] is False
+                            for request in chat_requests))
+        self.assertTrue(embedding_requests)
+        self.assertTrue(all(request['model'] == 'served-alias'
+                            for request in embedding_requests))
 
 
 if __name__ == '__main__':

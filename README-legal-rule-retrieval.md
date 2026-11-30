@@ -39,10 +39,46 @@ python3 -u -m legal_rule_retrieval run-dsh \
   --output output/rule_recall_results.jsonl \
   --conversation-output output/rule_recall_conversations.jsonl \
   --embedding-base-url http://127.0.0.1:8001/v1 \
+  --embedding-model nvidia/Nemotron-3-Embed-8B-BF16 \
   --base-url http://127.0.0.1:8000/v1 \
   --model YOUR_CHAT_MODEL \
-  --max-steps 24 --max-tokens 4096 --verbosity 1
+  --workers 4 --max-steps 24 --max-tokens 4096 --verbosity 1
 ```
+
+`--workers 4` runs up to four judgments at the same time in separate processes.
+Each judgment still follows its own sequential LLM/tool loop. A separate local
+corpus process loads the FAISS index once and serves retrieval requests from
+the workers, so the index is not copied into every worker. The default is
+`--workers 1` (sequential). Start with a worker count your chat and embedding
+servers can handle; `--search-threads` controls FAISS threads in the corpus
+process, not the number of judgments. In multiprocess mode, result and
+conversation lines are written as judgments finish, so their order can differ
+from the input. Match rows by `id`.
+
+`--embedding-base-url` selects the embedding server. `--embedding-model` sets
+the model ID sent in its `/v1/embeddings` requests; if omitted, the runner uses
+`embedding_model` from the corpus `manifest.json`. An override is useful when
+your server exposes the same embedding weights under a different name. The
+query model must still match the model used to build `index.faiss` for the
+similarity scores to be meaningful.
+
+### Model-specific thinking mode
+
+Use `--extra-body` (alias `--chat-extra-body`) to add a JSON object to every
+chat completion request. The runner does not set a thinking mode by default.
+For a server that accepts `chat_template_kwargs.thinking`, append one of:
+
+```bash
+--extra-body '{"chat_template_kwargs":{"thinking":true,"reasoning_effort":"high"}}'
+--extra-body '{"chat_template_kwargs":{"thinking":false}}'
+```
+
+Use the key and value format supported by your chat model and server; other
+models may use different fields. The JSON is merged into the request body, not
+sent as a literal `extra_body` field. It cannot override `model`, `messages`,
+`tools`, `tool_choice`, `max_tokens`, or `stream`. `--model` still selects the
+chat model, and `--max-tokens` limits its generated tokens, including reasoning
+tokens when the server counts them.
 
 `run-python` is an alias for `run-dsh`. The default corpus and tasks paths are
 the two paths above, so those flags may be omitted. The benchmark requires no
@@ -89,6 +125,14 @@ recall, F1, and tool-call counts. Each result JSONL row also includes the raw
 submitted citations classified against the usable gold citations. Equivalent
 citations are shown once in those two lists, matching the scoring counts. These
 fields are saved after the interaction and are never sent to the model.
+
+Macro precision is the average precision across scored judgments, giving each
+judgment equal weight. Micro precision is total correct citations divided by
+total submitted citations across scored judgments. For example, if one judgment
+has 1 correct out of 1 submission and another has 4 out of 8, macro precision
+is `(1 + 0.5) / 2 = 0.75`, while micro precision is `(1 + 4) / (1 + 8) ≈ 0.56`.
+Recall uses the same distinction: macro averages per-judgment recall, while
+micro divides total correct citations by total gold citations.
 
 The benchmark runs entirely through this repository's Python tool loop; it
 does not install the DeepSeek Harness SDK or require its MCP runtime.

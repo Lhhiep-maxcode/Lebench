@@ -1,6 +1,7 @@
 """Run document-level legal retrieval against a downloaded Hugging Face corpus."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 
@@ -21,11 +22,18 @@ def main(argv=None):
     run.add_argument('--workspace-root', type=Path, default=ROOT / 'output' / 'rule_workspaces')
     run.add_argument('--base-url', required=True, help='OpenAI-compatible chat API ending in /v1')
     run.add_argument('--model', required=True)
+    run.add_argument('--extra-body', '--chat-extra-body', dest='chat_extra_body',
+                     type=json.loads, default=None,
+                     help='JSON object of model-specific fields added to each chat request')
     run.add_argument('--api-key-env', default='VLLM_API_KEY')
     run.add_argument('--embedding-base-url', required=True,
                      help='OpenAI-compatible embedding API ending in /v1')
+    run.add_argument('--embedding-model',
+                     help='Embedding model served at that URL (default: corpus manifest)')
     run.add_argument('--embedding-api-key-env', default='EMBEDDING_API_KEY')
     run.add_argument('--search-threads', type=int, default=1)
+    run.add_argument('--workers', type=int, default=1,
+                     help='Number of judgments to process concurrently in separate processes')
     run.add_argument('--max-steps', type=int, default=24)
     run.add_argument('--max-tokens', type=int, default=4096)
     run.add_argument('--context-window', type=int, default=131072)
@@ -37,12 +45,16 @@ def main(argv=None):
 
     if not 1 <= args.search_threads <= 8:
         parser.error('--search-threads must be between 1 and 8')
+    if not 1 <= args.workers <= 64:
+        parser.error('--workers must be between 1 and 64')
     if args.max_steps < 1 or args.max_tokens < 1 or args.context_window < 4096:
         parser.error('--max-steps and --max-tokens must be positive; --context-window >= 4096')
     if args.max_tokens >= args.context_window:
         parser.error('--max-tokens must be smaller than --context-window')
     if not 1 <= args.request_timeout <= 3600:
         parser.error('--request-timeout must be between 1 and 3600 seconds')
+    if args.chat_extra_body is not None and not isinstance(args.chat_extra_body, dict):
+        parser.error('--extra-body must be a JSON object')
     if not args.tasks.is_file():
         parser.error(f'Tasks file missing: {args.tasks}')
 
@@ -75,10 +87,13 @@ def main(argv=None):
         workspace_root=args.workspace_root, base_url=args.base_url, model=args.model,
         api_key=os.getenv(args.api_key_env, 'dummy'),
         embedding_base_url=args.embedding_base_url,
+        embedding_model=args.embedding_model,
         embedding_api_key=os.getenv(args.embedding_api_key_env, 'dummy'),
         max_steps=args.max_steps, max_tokens=args.max_tokens,
+        chat_extra_body=args.chat_extra_body,
         request_timeout=args.request_timeout, debug=args.debug,
-        verbosity=args.verbosity, search_threads=args.search_threads)
+        verbosity=args.verbosity, search_threads=args.search_threads,
+        workers=args.workers)
     return 1 if any(summary['statuses'].get(status, 0) for status in
                     ('llm_error', 'runtime_error', 'error', 'no_finish_reason')) else 0
 

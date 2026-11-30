@@ -5,15 +5,18 @@ It does not import the DeepSeek Harness SDK or start a separate MCP process.
 """
 
 import json
+import multiprocessing
 import sys
 import time
 import traceback
 import urllib.error
 import urllib.request
 import uuid
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from datetime import datetime, timezone
 from functools import lru_cache
+from multiprocessing.managers import BaseManager
 from pathlib import Path
 
 import faiss
@@ -74,11 +77,83 @@ TOOLS = [_native_tool(spec) for spec in TOOL_SPECS]
 TOOL_NAMES = {item['function']['name'] for item in TOOLS}
 
 
+def _make_corpus_database(corpus_dir, embedding_base_url, embedding_model,
+                          embedding_api_key, request_timeout, search_threads):
+    """Load the index once in the corpus process, shared through a local proxy."""
+    faiss.omp_set_num_threads(search_threads)
+    embedder = APIEmbedder(embedding_base_url, embedding_model,
+                           embedding_api_key, request_timeout)
+    return HFDocumentDatabase(corpus_dir, embedder)
+
+
+class CorpusManager(BaseManager):
+    pass
+
+
+CorpusManager.register('database', callable=_make_corpus_database,
+                       exposed=('search', 'get', 'check_validity', 'check_relationship'))
+
+_WORKER_DATABASE = None
+_WORKER_CLIENT = None
+_WORKER_OPTIONS = None
+
+
+def _init_task_worker(database, client_options, task_options):
+    global _WORKER_DATABASE, _WORKER_CLIENT, _WORKER_OPTIONS
+    _WORKER_DATABASE = database
+    _WORKER_CLIENT = ChatClient(**client_options)
+    _WORKER_OPTIONS = task_options
+
+
+def _run_worker_task(sample):
+    return run_task(sample, _WORKER_DATABASE, _WORKER_CLIENT, **_WORKER_OPTIONS)
+
+
+def _parallel_results(tasks, workers, corpus_dir, embedding_model, client_options,
+                      task_options, embedding_base_url, embedding_api_key,
+                      request_timeout, search_threads):
+    context = multiprocessing.get_context('spawn')
+    with CorpusManager(ctx=context) as manager:
+        database = manager.database(str(corpus_dir), embedding_base_url,
+                                    embedding_model, embedding_api_key,
+                                    request_timeout, search_threads)
+        with ProcessPoolExecutor(max_workers=workers, mp_context=context,
+                                 initializer=_init_task_worker,
+                                 initargs=(database, client_options, task_options)) as pool:
+            source = iter(rows(tasks))
+            pending = set()
+
+            def fill():
+                while len(pending) < 2 * workers:
+                    try:
+                        sample = next(source)
+                    except StopIteration:
+                        break
+                    pending.add(pool.submit(_run_worker_task, sample))
+
+            fill()
+            while pending:
+                done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                for future in done:
+                    yield future.result()
+                fill()
+
+
 class ChatClient:
-    def __init__(self, base_url, model, api_key='dummy', timeout=600, max_tokens=4096):
+    def __init__(self, base_url, model, api_key='dummy', timeout=600, max_tokens=4096,
+                 extra_body=None):
+        if extra_body is None:
+            extra_body = {}
+        if not isinstance(extra_body, dict):
+            raise ValueError('Chat extra body must be a JSON object')
+        reserved = {'model', 'messages', 'tools', 'tool_choice', 'max_tokens', 'stream'}
+        conflicts = reserved & extra_body.keys()
+        if conflicts:
+            raise ValueError('Chat extra body cannot override: ' + ', '.join(sorted(conflicts)))
         self.url = api_base_url(base_url) + '/chat/completions'
         self.model, self.api_key = model, api_key
         self.timeout, self.max_tokens = timeout, max_tokens
+        self.extra_body = dict(extra_body)
 
     def complete(self, messages):
         # reasoning_content is kept in the saved trace; it is not a standard
@@ -87,6 +162,7 @@ class ChatClient:
                          for message in messages]
         payload = {'model': self.model, 'messages': wire_messages, 'tools': TOOLS,
                    'tool_choice': 'auto', 'max_tokens': self.max_tokens, 'stream': False}
+        payload.update(self.extra_body)
         request = urllib.request.Request(
             self.url, data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
             headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + self.api_key})
@@ -272,27 +348,38 @@ def run_task(sample, database, client, *, max_steps=24, workspace_root='output/r
 
 
 def run_benchmark(tasks, output, *, corpus_dir, workspace_root, base_url, model,
-                  api_key='dummy', embedding_base_url=None,
+                  api_key='dummy', embedding_base_url=None, embedding_model=None,
                   embedding_api_key='dummy', max_steps=24, max_tokens=4096,
+                  chat_extra_body=None,
                   request_timeout=600, conversation_output=None, debug=False, verbosity=0,
-                  search_threads=1):
+                  search_threads=1, workers=1):
     if not 1 <= search_threads <= 8:
         raise ValueError('search_threads must be between 1 and 8')
+    if not 1 <= workers <= 64:
+        raise ValueError('workers must be between 1 and 64')
     faiss.omp_set_num_threads(search_threads)
     corpus_dir, tasks, output = require_corpus(corpus_dir), Path(tasks), Path(output)
     manifest = json.loads((corpus_dir / 'manifest.json').read_text(encoding='utf-8'))
     if manifest.get('version') != 4:
         raise ValueError('Expected a version-4 Hugging Face document corpus')
-    embedder = APIEmbedder(embedding_base_url, manifest['embedding_model'],
+    if embedding_model is None:
+        embedding_model = manifest['embedding_model']
+    elif not isinstance(embedding_model, str) or not embedding_model.strip():
+        raise ValueError('embedding_model must be a nonempty string')
+    else:
+        embedding_model = embedding_model.strip()
+    embedder = APIEmbedder(embedding_base_url, embedding_model,
                            embedding_api_key, request_timeout)
-    client = ChatClient(base_url, model, api_key, request_timeout, max_tokens)
+    client = ChatClient(base_url, model, api_key, request_timeout, max_tokens,
+                        extra_body=chat_extra_body)
     full_index_gib = manifest['rows'] * manifest['dimension'] * 4 / (1024 ** 3)
     print(f'FAISS/OpenBLAS search threads: {search_threads}; full float32 index: '
           f'about {full_index_gib:.1f} GiB', file=sys.stderr, flush=True)
     print(f'Chat endpoint: {client.url} (model={model})', file=sys.stderr, flush=True)
     embedding_endpoint = getattr(embedder, 'url', None)
     print(f'Embedding endpoint: {embedding_endpoint} '
-          f'(model={manifest["embedding_model"]})', file=sys.stderr, flush=True)
+          f'(model={embedding_model})', file=sys.stderr, flush=True)
+    print(f'Judgment workers: {workers}', file=sys.stderr, flush=True)
     if debug:
         print(f'Runner source: {Path(__file__).resolve()}', file=sys.stderr, flush=True)
     protected = {tasks.resolve()}
@@ -308,12 +395,24 @@ def run_benchmark(tasks, output, *, corpus_dir, workspace_root, base_url, model,
     conversation_context = (private_text_output(conversation_output) if conversation_output
                             else nullcontext(None))
     results = []
-    with HFDocumentDatabase(corpus_dir, embedder) as database, \
-            private_text_output(output) as result_stream, conversation_context as conversation_stream:
-        for sample in rows(tasks):
-            result = run_task(sample, database, client, max_steps=max_steps,
-                              workspace_root=workspace_root, debug=debug,
-                              verbosity=verbosity)
+    task_options = {'max_steps': max_steps, 'workspace_root': workspace_root,
+                    'debug': debug, 'verbosity': verbosity}
+    if workers == 1:
+        def sequential_results():
+            with HFDocumentDatabase(corpus_dir, embedder) as database:
+                for sample in rows(tasks):
+                    yield run_task(sample, database, client, **task_options)
+        result_rows = sequential_results()
+    else:
+        client_options = {'base_url': base_url, 'model': model, 'api_key': api_key,
+                          'timeout': request_timeout, 'max_tokens': max_tokens,
+                          'extra_body': chat_extra_body}
+        result_rows = _parallel_results(tasks, workers, corpus_dir, embedding_model,
+                                        client_options, task_options, embedding_base_url,
+                                        embedding_api_key, request_timeout, search_threads)
+    with closing(result_rows), private_text_output(output) as result_stream, \
+            conversation_context as conversation_stream:
+        for result in result_rows:
             conversation = result.pop('conversation')
             result_stream.write(json.dumps(result, ensure_ascii=False) + '\n')
             result_stream.flush()
