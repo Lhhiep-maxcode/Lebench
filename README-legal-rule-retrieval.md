@@ -69,7 +69,7 @@ chat completion request. The runner does not set a thinking mode by default.
 For a server that accepts `chat_template_kwargs.thinking`, append one of:
 
 ```bash
---extra-body '{"chat_template_kwargs":{"thinking":true,"reasoning_effort":"high"}}'
+--extra-body '{"chat_template_kwargs":{"thinking":true}}'
 --extra-body '{"chat_template_kwargs":{"thinking":false}}'
 ```
 
@@ -79,6 +79,21 @@ sent as a literal `extra_body` field. It cannot override `model`, `messages`,
 `tools`, `tool_choice`, `max_tokens`, or `stream`. `--model` still selects the
 chat model, and `--max-tokens` limits its generated tokens, including reasoning
 tokens when the server counts them.
+
+JSON booleans are lowercase: use `true` or `false`, not Python's `True` or
+`False`. For DeepSeek-V4.1-Flash, the [vLLM Ascend model guide](https://docs.vllm.ai/projects/ascend/en/latest/tutorials/models/DeepSeek-V4.1-Flash.html)
+shows a numeric effort from 1 to 100, for example:
+
+```bash
+--extra-body '{"chat_template_kwargs":{"reasoning_effort":50}}'
+```
+
+The runner saves reasoning returned as either `message.reasoning` or
+`message.reasoning_content` into `reasoning_content` in the conversation file.
+An empty field alone does not establish whether the server generated hidden
+reasoning. If it remains empty, inspect a direct chat response and check that
+the model server has a compatible reasoning parser enabled. With `--verbosity 2`,
+each `llm_response` trace also lists which reasoning fields the server returned.
 
 `run-python` is an alias for `run-dsh`. The default corpus and tasks paths are
 the two paths above, so those flags may be omitted. The benchmark requires no

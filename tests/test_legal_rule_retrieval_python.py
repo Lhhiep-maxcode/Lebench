@@ -1,5 +1,6 @@
 """Native tool-call request and corpus-level runner tests."""
 
+import argparse
 import json
 import tempfile
 import threading
@@ -9,11 +10,38 @@ from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from legal_rule_retrieval.python_runner import ChatClient, run_benchmark
+from legal_rule_retrieval.__main__ import json_object
+from legal_rule_retrieval.python_runner import ChatClient, _assistant_message, run_benchmark, run_task
 from test_hf_benchmark import FakeChat, FakeEmbedder, make_corpus
 
 
 class DirectRunnerTests(unittest.TestCase):
+    def test_reasoning_response_fields_are_preserved(self):
+        self.assertEqual(_assistant_message({'content': '', 'reasoning_content': 'old'})[
+            'reasoning_content'], 'old')
+
+        class ReasoningChat(FakeChat):
+            def complete(self, messages):
+                response = super().complete(messages)
+                response['reasoning'] = 'model reasoning'
+                return response
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run_task(
+                {'id': 'reasoning', 'input': 'Find a law',
+                 'expected_answer': ['Điều 114 Luật Tố tụng hành chính 2010']},
+                None, ReasoningChat([('submit_rules', {'rule_ids': [
+                    'Điều 114 Luật Tố tụng hành chính 2010']})]),
+                workspace_root=Path(tmp))
+        self.assertEqual(result['conversation']['messages'][2]['reasoning_content'],
+                         'model reasoning')
+
+    def test_extra_body_requires_json_booleans(self):
+        self.assertEqual(json_object('{"chat_template_kwargs":{"enable_thinking":true}}'),
+                         {'chat_template_kwargs': {'enable_thinking': True}})
+        with self.assertRaisesRegex(argparse.ArgumentTypeError, 'lowercase true/false'):
+            json_object('{"chat_template_kwargs":{"enable_thinking":True}}')
+
     def test_chat_client_sends_native_tool_schemas(self):
         received = []
 
@@ -104,6 +132,7 @@ class DirectRunnerTests(unittest.TestCase):
     def test_multiple_judgments_run_in_processes_with_one_corpus_service(self):
         active = [0, 0]
         lock = threading.Lock()
+        first_chat_barrier = threading.Barrier(2)
         chat_requests = []
         embedding_requests = []
         citation = 'Điều 114 Luật Tố tụng hành chính 2010'
@@ -122,7 +151,12 @@ class DirectRunnerTests(unittest.TestCase):
                         active[0] += 1
                         active[1] = max(active)
                         chat_requests.append(request)
-                    time.sleep(0.3)
+                    if request['messages'][-1]['role'] != 'tool':
+                        try:
+                            first_chat_barrier.wait(timeout=10)
+                        except threading.BrokenBarrierError:
+                            pass
+                    time.sleep(0.05)
                     with lock:
                         active[0] -= 1
                     action = ('submit_rules' if request['messages'][-1]['role'] == 'tool'

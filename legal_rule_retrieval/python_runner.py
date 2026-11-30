@@ -190,7 +190,9 @@ def _assistant_message(raw):
         content = ''
     if not isinstance(content, str):
         raise ValueError('Assistant content must be text or null')
-    reasoning = raw.get('reasoning_content') or ''
+    # vLLM currently returns `reasoning`; other compatible servers use
+    # `reasoning_content`. Store either under the benchmark's stable field.
+    reasoning = raw.get('reasoning_content') or raw.get('reasoning') or ''
     if not isinstance(reasoning, str):
         reasoning = str(reasoning)
     calls = raw.get('tool_calls') or []
@@ -250,7 +252,8 @@ def run_task(sample, database, client, *, max_steps=24, workspace_root='output/r
         detail('llm_request', step=step, message_count=len(messages))
         started = time.monotonic()
         try:
-            assistant = _assistant_message(client.complete(messages))
+            raw_assistant = client.complete(messages)
+            assistant = _assistant_message(raw_assistant)
         except Exception as exc:
             status, error = 'llm_error', f'{type(exc).__name__}: {exc}'
             log(f'step {step}: chat request failed after {time.monotonic() - started:.1f}s')
@@ -265,7 +268,9 @@ def run_task(sample, database, client, *, max_steps=24, workspace_root='output/r
         log(f'step {step}: chat response after {time.monotonic() - started:.1f}s; '
             f'{len(calls)} tool call(s)')
         detail('llm_response', step=step, content=assistant['content'],
-               reasoning_content=assistant['reasoning_content'], tool_call_count=len(calls))
+               reasoning_content=assistant['reasoning_content'],
+               reasoning_fields_present=[key for key in ('reasoning', 'reasoning_content')
+                                         if key in raw_assistant], tool_call_count=len(calls))
         if not calls:
             status = 'no_tool_calls'
             break

@@ -9,6 +9,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def json_object(value):
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError as exc:
+        raise argparse.ArgumentTypeError(
+            f'expected JSON object (use lowercase true/false/null): {exc.msg}') from exc
+    if not isinstance(parsed, dict):
+        raise argparse.ArgumentTypeError('expected JSON object')
+    return parsed
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -23,7 +34,7 @@ def main(argv=None):
     run.add_argument('--base-url', required=True, help='OpenAI-compatible chat API ending in /v1')
     run.add_argument('--model', required=True)
     run.add_argument('--extra-body', '--chat-extra-body', dest='chat_extra_body',
-                     type=json.loads, default=None,
+                     type=json_object, default=None,
                      help='JSON object of model-specific fields added to each chat request')
     run.add_argument('--api-key-env', default='VLLM_API_KEY')
     run.add_argument('--embedding-base-url', required=True,
@@ -53,8 +64,6 @@ def main(argv=None):
         parser.error('--max-tokens must be smaller than --context-window')
     if not 1 <= args.request_timeout <= 3600:
         parser.error('--request-timeout must be between 1 and 3600 seconds')
-    if args.chat_extra_body is not None and not isinstance(args.chat_extra_body, dict):
-        parser.error('--extra-body must be a JSON object')
     if not args.tasks.is_file():
         parser.error(f'Tasks file missing: {args.tasks}')
 
