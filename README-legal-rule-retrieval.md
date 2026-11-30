@@ -36,8 +36,7 @@ endpoint. Host a chat model with OpenAI-compatible tool calls separately.
 python3 -u -m legal_rule_retrieval run-dsh \
   --corpus-dir input/vietnamese-legal-corpus \
   --tasks input/rule_recall.jsonl \
-  --output output/rule_recall_results.jsonl \
-  --conversation-output output/rule_recall_conversations.jsonl \
+  --output-folder output/rule_recall_run \
   --embedding-base-url http://127.0.0.1:8001/v1 \
   --embedding-model nvidia/Nemotron-3-Embed-8B-BF16 \
   --base-url http://127.0.0.1:8000/v1 \
@@ -54,6 +53,15 @@ servers can handle; `--search-threads` controls FAISS threads in the corpus
 process, not the number of judgments. In multiprocess mode, result and
 conversation lines are written as judgments finish, so their order can differ
 from the input. Match rows by `id`.
+
+`--output-folder` (default: `output/`) contains these files automatically:
+
+- `rule_recall_results.jsonl`: one row per judgment.
+- `rule_recall_conversations.jsonl`: one OpenAI-format conversation per judgment.
+- `rule_recall_summary.jsonl`: one row of aggregate metrics and status counts,
+  written after the run completes.
+
+Task note files are stored under `rule_workspaces/` in the same folder.
 
 `--embedding-base-url` selects the embedding server. `--embedding-model` sets
 the model ID sent in its `/v1/embeddings` requests; if omitted, the runner uses
@@ -109,8 +117,8 @@ OpenAI function schemas; `mcp_server.py` uses the same descriptions.
 
 `--verbosity 0` prints completed tasks; `1` shows each chat and tool step;
 `2` also prints LLM text, arguments, and observations. Use `--debug` to include
-chat error tracebacks. The optional conversation output is one JSONL line per
-task with OpenAI-format `messages` and `tools`.
+chat error tracebacks. The conversation file has OpenAI-format `messages` and
+`tools`.
 
 ## Tools and scoring
 
@@ -130,11 +138,15 @@ task with OpenAI-format `messages` and `tools`.
   **citation year used in the benchmark label**, which need not be the first
   effective year in `ngay_co_hieu_luc`.
 
-Scoring compares article number, normalized document name, and citation year.
-Points and clauses are collapsed to their parent article. Duplicate article
-citations count once. Gold entries missing an article, document, or year are
-ignored; if a task has no complete gold citations, it is marked unscored.
-Invalid submitted citations count as false positives. Results report precision,
+Scoring always compares normalized document names. It compares the article and
+trailing citation year only when those fields appear in the gold answer. For
+example, gold `Nghị quyết 326/2016/UBTVQH14` matches submitted
+`Điều 23 Nghị quyết 326/2016/UBTVQH14 2016` by document name; the year inside
+the document number remains part of that name. Points and clauses are collapsed
+to their parent article. Duplicate citations count once, and each submission
+can match at most one gold answer. Only gold entries without a document name are
+ignored; a task with no usable gold entries is unscored. Invalid submitted
+citations count as false positives. Results report precision,
 recall, F1, and tool-call counts. Each result JSONL row also includes the raw
 `expected_answer`, plus `correct_answers` and `incorrect_answers` containing
 submitted citations classified against the usable gold citations. Equivalent

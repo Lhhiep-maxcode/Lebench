@@ -11,7 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from legal_rule_retrieval.__main__ import json_object
-from legal_rule_retrieval.python_runner import ChatClient, _assistant_message, run_benchmark, run_task
+from legal_rule_retrieval.python_runner import (ChatClient, _assistant_message,
+                                                run_benchmark, run_task)
 from test_hf_benchmark import FakeChat, FakeEmbedder, make_corpus
 
 
@@ -41,6 +42,24 @@ class DirectRunnerTests(unittest.TestCase):
                          {'chat_template_kwargs': {'enable_thinking': True}})
         with self.assertRaisesRegex(argparse.ArgumentTypeError, 'lowercase true/false'):
             json_object('{"chat_template_kwargs":{"enable_thinking":True}}')
+
+    def test_output_folder_cannot_overwrite_tasks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            corpus = root / 'corpus'
+            corpus.mkdir()
+            make_corpus(corpus)
+            output_folder = root / 'run'
+            output_folder.mkdir()
+            tasks = output_folder / 'rule_recall_results.jsonl'
+            original = '{"id":"case"}\n'
+            tasks.write_text(original, encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'Output folder must not overwrite'):
+                run_benchmark(tasks, output_folder, corpus_dir=corpus,
+                              workspace_root=root / 'work',
+                              base_url='http://localhost/v1', model='mock',
+                              embedding_base_url='http://localhost/v1')
+            self.assertEqual(tasks.read_text(encoding='utf-8'), original)
 
     def test_chat_client_sends_native_tool_schemas(self):
         received = []
@@ -114,20 +133,30 @@ class DirectRunnerTests(unittest.TestCase):
                     patch('legal_rule_retrieval.python_runner.APIEmbedder',
                           return_value=FakeEmbedder()) as embedder_class, \
                     patch('legal_rule_retrieval.python_runner.faiss.omp_set_num_threads') as set_threads:
-                summary = run_benchmark(tasks, root / 'results.jsonl', corpus_dir=corpus,
-                                        workspace_root=root / 'work', base_url='http://localhost/v1',
+                output_folder = root / 'run'
+                summary = run_benchmark(tasks, output_folder, corpus_dir=corpus,
+                                        base_url='http://localhost/v1',
                                         model='mock', search_threads=1)
             set_threads.assert_called_once_with(1)
             self.assertEqual(embedder_class.call_args.args[:2],
                              (None, 'fake'))
             self.assertEqual(summary['statuses']['submitted'], 1)
             self.assertEqual(summary['micro_f1'], 1.0)
-            result = json.loads((root / 'results.jsonl').read_text(encoding='utf-8').strip())
+            result = json.loads((output_folder / 'rule_recall_results.jsonl').read_text(
+                encoding='utf-8').strip())
             self.assertEqual(result['expected_answer'], [
                 'Điều 114 Luật Tố tụng hành chính 2010'])
             self.assertEqual(result['correct_answers'], [
                 'Điều 114 Luật Tố tụng hành chính 2010'])
             self.assertEqual(result['incorrect_answers'], [])
+            self.assertTrue((output_folder / 'rule_workspaces').is_dir())
+            conversation_rows = (output_folder / 'rule_recall_conversations.jsonl').read_text(
+                encoding='utf-8').splitlines()
+            self.assertEqual(len(conversation_rows), 1)
+            summary_rows = (output_folder / 'rule_recall_summary.jsonl').read_text(
+                encoding='utf-8').splitlines()
+            self.assertEqual(len(summary_rows), 1)
+            self.assertEqual(json.loads(summary_rows[0]), summary)
 
     def test_multiple_judgments_run_in_processes_with_one_corpus_service(self):
         active = [0, 0]
@@ -192,23 +221,26 @@ class DirectRunnerTests(unittest.TestCase):
                     'expected_answer': [citation]}, ensure_ascii=False) + '\n'
                     for index in range(2)), encoding='utf-8')
                 base_url = f'http://127.0.0.1:{server.server_port}/v1'
-                result_path = root / 'results.jsonl'
-                conversation_path = root / 'conversations.jsonl'
+                output_folder = root / 'run'
                 summary = run_benchmark(
-                    tasks, result_path, corpus_dir=corpus, workspace_root=root / 'work',
+                    tasks, output_folder, corpus_dir=corpus, workspace_root=root / 'work',
                     base_url=base_url, embedding_base_url=base_url, model='mock',
                     embedding_model='served-alias',
-                    conversation_output=conversation_path, workers=2,
+                    workers=2,
                     chat_extra_body={'chat_template_kwargs': {'thinking': False}})
-                results = [json.loads(line) for line in result_path.read_text(
+                summary_rows = (output_folder / 'rule_recall_summary.jsonl').read_text(
+                    encoding='utf-8').splitlines()
+                results = [json.loads(line) for line in (output_folder / 'rule_recall_results.jsonl').read_text(
                     encoding='utf-8').splitlines()]
-                conversations = [json.loads(line) for line in conversation_path.read_text(
+                conversations = [json.loads(line) for line in (output_folder / 'rule_recall_conversations.jsonl').read_text(
                     encoding='utf-8').splitlines()]
         finally:
             server.shutdown()
             thread.join()
             server.server_close()
         self.assertEqual(summary['statuses']['submitted'], 2)
+        self.assertEqual(len(summary_rows), 1)
+        self.assertEqual(json.loads(summary_rows[0]), summary)
         self.assertEqual({row['id'] for row in results}, {'0', '1'})
         self.assertEqual({row['id'] for row in conversations}, {'0', '1'})
         self.assertEqual([row['metrics']['f1'] for row in results], [1.0, 1.0])

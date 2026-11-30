@@ -170,15 +170,17 @@ class HFBenchmarkTests(unittest.TestCase):
                      'Điều 9 Luật khác 2020']
         score = score_submission(predicted, gold)
         self.assertEqual((score['true_positives'], score['predicted_count'],
-                          score['gold_count'], score['ignored_expected_count']), (2, 3, 2, 1))
+                          score['gold_count'], score['ignored_expected_count']), (2, 3, 3, 0))
         self.assertAlmostEqual(score['precision'], 2 / 3)
-        self.assertEqual(score['recall'], 1.0)
+        self.assertAlmostEqual(score['recall'], 2 / 3)
         self.assertEqual(score['correct_answers'], [predicted[0], predicted[2]])
         self.assertEqual(score['incorrect_answers'], [predicted[3]])
-        self.assertIsNone(citation_key('Nghị quyết 326/2016/UBTVQH14'))
-        self.assertIsNone(citation_key('Điều 114 Luật Tố tụng hành chính'))
+        self.assertEqual(citation_key('Nghị quyết 326/2016/UBTVQH14'),
+                         (None, 'nghi quyet 326 2016 ubtvqh14', None))
+        self.assertEqual(citation_key('Điều 114 Luật Tố tụng hành chính'),
+                         ('114', 'luat to tung hanh chinh', None))
         self.assertIsNone(citation_key('Điều 114 2010'))
-        self.assertFalse(score_submission([], ['Nghị quyết 326/2016/UBTVQH14'])['scored'])
+        self.assertTrue(score_submission([], ['Nghị quyết 326/2016/UBTVQH14'])['scored'])
 
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
@@ -194,7 +196,7 @@ class HFBenchmarkTests(unittest.TestCase):
                                   workspace_root=directory / 'work')
             self.assertEqual(result['status'], 'submitted')
             self.assertEqual(result['metrics']['true_positives'], 1)
-            self.assertEqual(result['metrics']['gold_count'], 2)
+            self.assertEqual(result['metrics']['gold_count'], 3)
             self.assertEqual(result['expected_answer'], gold)
             self.assertEqual(result['correct_answers'], [
                 'Điều 114 Luật Tố tụng hành chính 2010'])
@@ -208,6 +210,30 @@ class HFBenchmarkTests(unittest.TestCase):
                           result['conversation']['messages'][0]['content'])
             self.assertEqual(result['conversation']['messages'][1]['content'], 'Find relevant law')
             self.assertNotIn('expected_answer', json.dumps(client.messages))
+
+    def test_document_only_gold_matches_article_submission_once(self):
+        gold = ['Nghị quyết 326/2016/UBTVQH14']
+        submitted = ['Điều 23 Nghị quyết 326/2016/UBTVQH14 2016',
+                     'Điều 24 Nghị quyết 326/2016/UBTVQH14 2016']
+        score = score_submission(submitted, gold)
+        self.assertEqual(score['correct_answers'], [submitted[0]])
+        self.assertEqual(score['incorrect_answers'], [submitted[1]])
+        self.assertEqual((score['true_positives'], score['gold_count'],
+                          score['predicted_count']), (1, 1, 2))
+        self.assertEqual(score['precision'], 0.5)
+        self.assertEqual(score['recall'], 1.0)
+
+        self.assertEqual(score_submission(
+            ['Điều 114 Luật Tố tụng hành chính 2010'],
+            ['Điều 114 Luật Tố tụng hành chính'])['true_positives'], 1)
+        self.assertEqual(score_submission(
+            ['Điều 114 Luật Tố tụng hành chính 2011'],
+            ['Điều 114 Luật Tố tụng hành chính 2010'])['true_positives'], 0)
+        self.assertEqual(score_submission(
+            ['Điều 23 Nghị quyết 326/2016/UBTVQH14 2016',
+             'Điều 24 Nghị quyết 326/2016/UBTVQH14 2016'],
+            ['Điều 23 Nghị quyết 326/2016/UBTVQH14',
+             'Nghị quyết 326/2016/UBTVQH14'])['true_positives'], 2)
 
 
 if __name__ == '__main__':

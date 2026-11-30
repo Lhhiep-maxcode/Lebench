@@ -12,7 +12,7 @@ import traceback
 import urllib.error
 import urllib.request
 import uuid
-from contextlib import closing, nullcontext
+from contextlib import closing
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -352,18 +352,20 @@ def run_task(sample, database, client, *, max_steps=24, workspace_root='output/r
     return result
 
 
-def run_benchmark(tasks, output, *, corpus_dir, workspace_root, base_url, model,
+def run_benchmark(tasks, output_folder, *, corpus_dir, base_url, model,
+                  workspace_root=None,
                   api_key='dummy', embedding_base_url=None, embedding_model=None,
                   embedding_api_key='dummy', max_steps=24, max_tokens=4096,
                   chat_extra_body=None,
-                  request_timeout=600, conversation_output=None, debug=False, verbosity=0,
+                  request_timeout=600, debug=False, verbosity=0,
                   search_threads=1, workers=1):
     if not 1 <= search_threads <= 8:
         raise ValueError('search_threads must be between 1 and 8')
     if not 1 <= workers <= 64:
         raise ValueError('workers must be between 1 and 64')
     faiss.omp_set_num_threads(search_threads)
-    corpus_dir, tasks, output = require_corpus(corpus_dir), Path(tasks), Path(output)
+    corpus_dir, tasks, output_folder = (require_corpus(corpus_dir), Path(tasks),
+                                        Path(output_folder))
     manifest = json.loads((corpus_dir / 'manifest.json').read_text(encoding='utf-8'))
     if manifest.get('version') != 4:
         raise ValueError('Expected a version-4 Hugging Face document corpus')
@@ -387,18 +389,22 @@ def run_benchmark(tasks, output, *, corpus_dir, workspace_root, base_url, model,
     print(f'Judgment workers: {workers}', file=sys.stderr, flush=True)
     if debug:
         print(f'Runner source: {Path(__file__).resolve()}', file=sys.stderr, flush=True)
+    output = output_folder / 'rule_recall_results.jsonl'
+    conversation_output = output_folder / 'rule_recall_conversations.jsonl'
+    summary_output = output_folder / 'rule_recall_summary.jsonl'
+    workspace_root = (Path(workspace_root) if workspace_root is not None
+                      else output_folder / 'rule_workspaces')
     protected = {tasks.resolve()}
-    if output.resolve() in protected or output.resolve().is_relative_to(corpus_dir.resolve()):
-        raise ValueError('Result output must differ from tasks and prepared corpus files')
-    output.parent.mkdir(parents=True, exist_ok=True)
-    if conversation_output is not None:
-        conversation_output = Path(conversation_output)
-        if (conversation_output.resolve() in protected | {output.resolve()} or
-                conversation_output.resolve().is_relative_to(corpus_dir.resolve())):
-            raise ValueError('Conversation output must differ from tasks, corpus, and result output')
-        conversation_output.parent.mkdir(parents=True, exist_ok=True)
-    conversation_context = (private_text_output(conversation_output) if conversation_output
-                            else nullcontext(None))
+    if (output_folder.resolve().is_relative_to(corpus_dir.resolve()) or
+            any(path.resolve() in protected for path in
+                (output, conversation_output, summary_output))):
+        raise ValueError('Output folder must not overwrite tasks or corpus files')
+    if (workspace_root.resolve() in protected or
+            workspace_root.resolve().is_relative_to(corpus_dir.resolve()) or
+            workspace_root.resolve() in {path.resolve() for path in
+                                         (output, conversation_output, summary_output)}):
+        raise ValueError('Task workspace must differ from tasks, corpus, and output files')
+    output_folder.mkdir(parents=True, exist_ok=True)
     results = []
     task_options = {'max_steps': max_steps, 'workspace_root': workspace_root,
                     'debug': debug, 'verbosity': verbosity}
@@ -416,15 +422,14 @@ def run_benchmark(tasks, output, *, corpus_dir, workspace_root, base_url, model,
                                         client_options, task_options, embedding_base_url,
                                         embedding_api_key, request_timeout, search_threads)
     with closing(result_rows), private_text_output(output) as result_stream, \
-            conversation_context as conversation_stream:
+            private_text_output(conversation_output) as conversation_stream:
         for result in result_rows:
             conversation = result.pop('conversation')
             result_stream.write(json.dumps(result, ensure_ascii=False) + '\n')
             result_stream.flush()
-            if conversation_stream is not None:
-                conversation_stream.write(json.dumps({'id': result['id'], **conversation},
-                                                     ensure_ascii=False) + '\n')
-                conversation_stream.flush()
+            conversation_stream.write(json.dumps({'id': result['id'], **conversation},
+                                                 ensure_ascii=False) + '\n')
+            conversation_stream.flush()
             results.append({'metrics': result['metrics'], 'status': result['status']})
             print(f"{result['id']}: {result['status']}, F1={result['metrics'].get('f1', 'n/a')}, "
                   f"tools={result['metrics']['tool_calls']}", flush=True)
@@ -433,5 +438,8 @@ def run_benchmark(tasks, output, *, corpus_dir, workspace_root, base_url, model,
     summary = aggregate(results)
     summary['statuses'] = {status: sum(item['status'] == status for item in results)
                            for status in sorted({item['status'] for item in results})}
+    with private_text_output(summary_output) as summary_stream:
+        summary_stream.write(json.dumps(summary, ensure_ascii=False) + '\n')
     print('Aggregate:', json.dumps(summary, ensure_ascii=False))
+    print(f'Aggregate saved to: {summary_output}', flush=True)
     return summary

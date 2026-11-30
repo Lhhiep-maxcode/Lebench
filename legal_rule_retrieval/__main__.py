@@ -28,9 +28,8 @@ def main(argv=None):
     run.add_argument('--corpus-dir', type=Path,
                      default=ROOT / 'input' / 'vietnamese-legal-corpus')
     run.add_argument('--tasks', type=Path, default=ROOT / 'input' / 'rule_recall.jsonl')
-    run.add_argument('--output', type=Path, default=ROOT / 'output' / 'rule_recall_results.jsonl')
-    run.add_argument('--conversation-output', type=Path)
-    run.add_argument('--workspace-root', type=Path, default=ROOT / 'output' / 'rule_workspaces')
+    run.add_argument('--output-folder', type=Path, default=ROOT / 'output',
+                     help='Directory for results, conversations, summary, and task notes')
     run.add_argument('--base-url', required=True, help='OpenAI-compatible chat API ending in /v1')
     run.add_argument('--model', required=True)
     run.add_argument('--extra-body', '--chat-extra-body', dest='chat_extra_body',
@@ -79,21 +78,18 @@ def main(argv=None):
     except FileNotFoundError as exc:
         parser.error(str(exc))
     corpus = args.corpus_dir.resolve()
-    protected = {args.tasks.resolve()}
-    for name, path in (('Result output', args.output),
-                       ('Conversation output', args.conversation_output),
-                       ('Workspace root', args.workspace_root)):
-        if path is not None and (path.resolve() in protected or
-                                 path.resolve().is_relative_to(corpus)):
-            parser.error(f'{name} must differ from the tasks and corpus paths')
-    if (args.conversation_output is not None and
-            args.conversation_output.resolve() == args.output.resolve()):
-        parser.error('Conversation output must differ from result output')
+    folder = args.output_folder.resolve()
+    if folder.is_relative_to(corpus):
+        parser.error('--output-folder must be outside the corpus directory')
+    if args.tasks.resolve() in {folder / name for name in
+                                ('rule_recall_results.jsonl',
+                                 'rule_recall_conversations.jsonl',
+                                 'rule_recall_summary.jsonl')}:
+        parser.error('--output-folder would overwrite the tasks file')
 
     summary = run_benchmark(
-        args.tasks, args.output, corpus_dir=args.corpus_dir,
-        conversation_output=args.conversation_output,
-        workspace_root=args.workspace_root, base_url=args.base_url, model=args.model,
+        args.tasks, args.output_folder, corpus_dir=args.corpus_dir,
+        base_url=args.base_url, model=args.model,
         api_key=os.getenv(args.api_key_env, 'dummy'),
         embedding_base_url=args.embedding_base_url,
         embedding_model=args.embedding_model,
