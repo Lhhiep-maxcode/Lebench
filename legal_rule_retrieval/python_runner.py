@@ -20,12 +20,14 @@ from multiprocessing.managers import BaseManager
 from pathlib import Path
 
 import faiss
+from tqdm import tqdm
 
 from .io_utils import rows
 from .files import private_text_output
 from .citation_scoring import score_submission
+from .results import update_result_scores
 from .embedding import APIEmbedder
-from .harness import TOOL_SPECS, ToolSession, aggregate, tool_metrics
+from .harness import TOOL_SPECS, ToolSession, ScoreAccumulator, tool_metrics
 from .hf_database import HFDocumentDatabase, require_corpus
 from .network import api_base_url, urlopen_direct
 
@@ -332,24 +334,15 @@ def run_task(sample, database, client, *, max_steps=24, workspace_root='output/r
     log(f'finished: {status}; {len(trace)} tool call(s)')
     detail('task_end', status=status, tool_call_count=len(trace))
     selected = session.submitted or []
-    score = score_submission(selected, expected)
     metrics = tool_metrics(trace)
-    metrics.update({key: score[key] for key in
-                    ('true_positives', 'predicted_count', 'gold_count',
-                     'ignored_expected_count', 'scored')})
-    if score['scored']:
-        metrics.update({key: score[key] for key in ('precision', 'recall', 'f1')})
-        metrics['tool_call_efficiency'] = metrics['f1'] / max(1, metrics['work_calls'])
     metrics['llm_steps'] = len([message for message in messages if message['role'] == 'assistant'])
     result = {'id': task_id, 'status': status, 'submitted_rule_ids': selected,
-              'expected_answer': expected, 'correct_answers': score['correct_answers'],
-              'incorrect_answers': score['incorrect_answers'],
-              'metrics': metrics, 'trace': trace,
+              'expected_answer': expected, 'metrics': metrics,
               'conversation': {'messages': messages, 'tools': TOOLS}}
     if error:
         key = getattr(client, 'api_key', None)
         result['error'] = error.replace(key, '<redacted>') if key and key != 'dummy' else error
-    return result
+    return update_result_scores(result)
 
 
 def run_benchmark(tasks, output_folder, *, corpus_dir, base_url, model,
@@ -358,7 +351,7 @@ def run_benchmark(tasks, output_folder, *, corpus_dir, base_url, model,
                   embedding_api_key='dummy', max_steps=24, max_tokens=4096,
                   chat_extra_body=None,
                   request_timeout=600, debug=False, verbosity=0,
-                  search_threads=1, workers=1):
+                  search_threads=1, workers=1, show_progress=False):
     if not 1 <= search_threads <= 8:
         raise ValueError('search_threads must be between 1 and 8')
     if not 1 <= workers <= 64:
@@ -405,7 +398,12 @@ def run_benchmark(tasks, output_folder, *, corpus_dir, base_url, model,
                                          (output, conversation_output, summary_output)}):
         raise ValueError('Task workspace must differ from tasks, corpus, and output files')
     output_folder.mkdir(parents=True, exist_ok=True)
-    results = []
+    total_tasks = None
+    if show_progress:
+        print('Counting benchmark tasks for progress bar...', file=sys.stderr, flush=True)
+        with tasks.open('rb') as task_stream:
+            total_tasks = sum(bool(line.strip()) for line in task_stream)
+    accumulator = ScoreAccumulator()
     task_options = {'max_steps': max_steps, 'workspace_root': workspace_root,
                     'debug': debug, 'verbosity': verbosity}
     if workers == 1:
@@ -422,22 +420,31 @@ def run_benchmark(tasks, output_folder, *, corpus_dir, base_url, model,
                                         client_options, task_options, embedding_base_url,
                                         embedding_api_key, request_timeout, search_threads)
     with closing(result_rows), private_text_output(output) as result_stream, \
-            private_text_output(conversation_output) as conversation_stream:
+            private_text_output(conversation_output) as conversation_stream, \
+            tqdm(total=total_tasks, desc='Judgments', unit='doc',
+                 disable=not show_progress, dynamic_ncols=True) as progress_bar:
         for result in result_rows:
             conversation = result.pop('conversation')
+            result.pop('trace', None)
             result_stream.write(json.dumps(result, ensure_ascii=False) + '\n')
             result_stream.flush()
             conversation_stream.write(json.dumps({'id': result['id'], **conversation},
                                                  ensure_ascii=False) + '\n')
             conversation_stream.flush()
-            results.append({'metrics': result['metrics'], 'status': result['status']})
-            print(f"{result['id']}: {result['status']}, F1={result['metrics'].get('f1', 'n/a')}, "
-                  f"tools={result['metrics']['tool_calls']}", flush=True)
+            accumulator.add(result)
+            if show_progress:
+                progress_bar.set_postfix(accumulator.statuses, refresh=False)
+                progress_bar.update(1)
+            else:
+                print(f"{result['id']}: {result['status']}, F1={result['metrics'].get('f1', 'n/a')}, "
+                      f"tools={result['metrics']['tool_calls']}", flush=True)
             if result.get('error'):
-                print('  error: ' + result['error'], file=sys.stderr, flush=True)
-    summary = aggregate(results)
-    summary['statuses'] = {status: sum(item['status'] == status for item in results)
-                           for status in sorted({item['status'] for item in results})}
+                message = '  error: ' + result['error']
+                if show_progress:
+                    tqdm.write(message, file=sys.stderr)
+                else:
+                    print(message, file=sys.stderr, flush=True)
+    summary = accumulator.summary()
     with private_text_output(summary_output) as summary_stream:
         summary_stream.write(json.dumps(summary, ensure_ascii=False) + '\n')
     print('Aggregate:', json.dumps(summary, ensure_ascii=False))

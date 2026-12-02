@@ -51,7 +51,26 @@ def main(argv=None):
                      type=int, default=600)
     run.add_argument('--debug', action='store_true')
     run.add_argument('--verbosity', type=int, choices=(0, 1, 2), default=0)
+    run.add_argument('--progress', action='store_true',
+                     help='Show completed judgments, total judgments, rate, and ETA')
+    rescore = commands.add_parser('rescore-results',
+                                  help='Recompute scores and compact an old results JSONL offline')
+    rescore.add_argument('--results', type=Path, required=True,
+                         help='Existing per-sample results JSONL with expected_answer and submitted_rule_ids')
+    rescore.add_argument('--output-folder', type=Path,
+                         help='Destination folder (default: parent folder of --results)')
     args = parser.parse_args(argv)
+
+    if args.command == 'rescore-results':
+        from .rescore import rescore_results
+        try:
+            summary = rescore_results(args.results, args.output_folder)
+        except (FileNotFoundError, ValueError) as exc:
+            parser.error(str(exc))
+        folder = args.output_folder or args.results.parent
+        print(f'Rescored {summary["tasks"]} samples; compact results and summary saved in {folder}')
+        print(json.dumps(summary, ensure_ascii=False))
+        return 0
 
     if not 1 <= args.search_threads <= 8:
         parser.error('--search-threads must be between 1 and 8')
@@ -98,7 +117,7 @@ def main(argv=None):
         chat_extra_body=args.chat_extra_body,
         request_timeout=args.request_timeout, debug=args.debug,
         verbosity=args.verbosity, search_threads=args.search_threads,
-        workers=args.workers)
+        workers=args.workers, show_progress=args.progress)
     return 1 if any(summary['statuses'].get(status, 0) for status in
                     ('llm_error', 'runtime_error', 'error', 'no_finish_reason')) else 0
 

@@ -21,7 +21,7 @@ TOOL_SPECS = [
      'description': 'Return the direct relationships of a law document by document id.',
      'arguments': {'rule_id': 'string'}},
     {'name': 'submit_rules',
-     'description': 'Submit article citations and finish. Use Điều {article number} {legal document} {citation year}, e.g. Điều 114 Luật Tố tụng hành chính 2010.',
+     'description': 'Submit article citations and finish; returns article and document precision, recall, and F1. Use Điều {article number} {legal document} {citation year}, e.g. Điều 114 Luật Tố tụng hành chính 2010.',
      'arguments': {'rule_ids': 'array of strings'}},
     {'name': 'create_file',
      'description': 'Create a new UTF-8 text file in the private task workspace.',
@@ -157,24 +157,74 @@ def tool_metrics(trace):
             'llm_steps': len(trace)}
 
 
+class ScoreAccumulator:
+    """Maintain article and document aggregates without retaining result rows."""
+
+    def __init__(self):
+        self.tasks = 0
+        self.statuses = {}
+        self.tool_calls = self.work_calls = self.retrieval_calls = 0
+        self.levels = {level: {'scored_tasks': 0, 'true_positives': 0,
+                               'predicted_count': 0, 'gold_count': 0,
+                               'precision_sum': 0.0, 'recall_sum': 0.0,
+                               'f1_sum': 0.0, 'efficiency_sum': 0.0}
+                       for level in ('article', 'document')}
+
+    def add(self, result):
+        metrics = result['metrics']
+        self.tasks += 1
+        status = result['status']
+        self.statuses[status] = self.statuses.get(status, 0) + 1
+        for key in ('tool_calls', 'work_calls', 'retrieval_calls'):
+            setattr(self, key, getattr(self, key) + metrics.get(key, 0))
+        for level, values in (('article', metrics),
+                              ('document', result.get('document_metrics', {}))):
+            if values.get('f1') is None:
+                continue
+            sums = self.levels[level]
+            sums['scored_tasks'] += 1
+            for key in ('true_positives', 'predicted_count', 'gold_count'):
+                sums[key] += values[key]
+            for key, source in (('precision_sum', 'precision'),
+                                ('recall_sum', 'recall'), ('f1_sum', 'f1'),
+                                ('efficiency_sum', 'tool_call_efficiency')):
+                sums[key] += values.get(source, 0.0)
+
+    @staticmethod
+    def _level_summary(sums):
+        count = sums['scored_tasks']
+        result = {key: sums[key] for key in ('scored_tasks', 'true_positives',
+                                            'predicted_count', 'gold_count')}
+        if not count:
+            return result
+        tp, predicted, gold = (sums[key] for key in
+                               ('true_positives', 'predicted_count', 'gold_count'))
+        precision = tp / predicted if predicted else (1.0 if not gold else 0.0)
+        recall = tp / gold if gold else (1.0 if not predicted else 0.0)
+        result.update({
+            'macro_precision': sums['precision_sum'] / count,
+            'macro_recall': sums['recall_sum'] / count,
+            'macro_f1': sums['f1_sum'] / count,
+            'micro_precision': precision,
+            'micro_recall': recall,
+            'micro_f1': (2 * precision * recall / (precision + recall)
+                         if precision + recall else 0.0),
+            'mean_tool_call_efficiency': sums['efficiency_sum'] / count,
+        })
+        return result
+
+    def summary(self):
+        article = self._level_summary(self.levels['article'])
+        document = self._level_summary(self.levels['document'])
+        return {'tasks': self.tasks, 'tool_calls': self.tool_calls,
+                'work_calls': self.work_calls,
+                'retrieval_calls': self.retrieval_calls,
+                **article, 'document_metrics': document,
+                'statuses': dict(sorted(self.statuses.items()))}
+
+
 def aggregate(results):
-    scored = [item['metrics'] for item in results if 'f1' in item['metrics']]
-    base = {'tasks': len(results), 'scored_tasks': len(scored),
-            'tool_calls': sum(item['metrics']['tool_calls'] for item in results),
-            'work_calls': sum(item['metrics']['work_calls'] for item in results),
-            'retrieval_calls': sum(item['metrics']['retrieval_calls'] for item in results)}
-    if not scored:
-        return base
-    tp = sum(m['true_positives'] for m in scored)
-    predicted = sum(m['predicted_count'] for m in scored)
-    gold = sum(m['gold_count'] for m in scored)
-    micro_precision = tp / predicted if predicted else (1.0 if not gold else 0.0)
-    micro_recall = tp / gold if gold else (1.0 if not predicted else 0.0)
-    return {**base,
-            'macro_precision': sum(m['precision'] for m in scored) / len(scored),
-            'macro_recall': sum(m['recall'] for m in scored) / len(scored),
-            'macro_f1': sum(m['f1'] for m in scored) / len(scored),
-            'micro_precision': micro_precision, 'micro_recall': micro_recall,
-            'micro_f1': (2 * micro_precision * micro_recall / (micro_precision + micro_recall)
-                         if micro_precision + micro_recall else 0.0),
-            'mean_tool_call_efficiency': sum(m['tool_call_efficiency'] for m in scored) / len(scored)}
+    accumulator = ScoreAccumulator()
+    for result in results:
+        accumulator.add(result)
+    return accumulator.summary()

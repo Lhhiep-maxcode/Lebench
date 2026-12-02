@@ -113,7 +113,9 @@ class HFBenchmarkTests(unittest.TestCase):
                         self.assertFalse(result.isError)
 
             asyncio.run(check())
-            self.assertEqual(json.loads(submission.read_text(encoding='utf-8'))['recall'], 1.0)
+            saved_submission = json.loads(submission.read_text(encoding='utf-8'))
+            self.assertEqual(saved_submission['recall'], 1.0)
+            self.assertEqual(saved_submission['document_metrics']['recall'], 1.0)
 
     def test_missing_corpus_requests_download(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -222,6 +224,11 @@ class HFBenchmarkTests(unittest.TestCase):
                           score['predicted_count']), (1, 1, 2))
         self.assertEqual(score['precision'], 0.5)
         self.assertEqual(score['recall'], 1.0)
+        self.assertEqual((score['document_metrics']['true_positives'],
+                          score['document_metrics']['gold_count'],
+                          score['document_metrics']['predicted_count']), (1, 1, 1))
+        self.assertEqual(score['document_metrics']['precision'], 1.0)
+        self.assertEqual(score['document_metrics']['recall'], 1.0)
 
         self.assertEqual(score_submission(
             ['Điều 114 Luật Tố tụng hành chính 2010'],
@@ -234,6 +241,19 @@ class HFBenchmarkTests(unittest.TestCase):
              'Điều 24 Nghị quyết 326/2016/UBTVQH14 2016'],
             ['Điều 23 Nghị quyết 326/2016/UBTVQH14',
              'Nghị quyết 326/2016/UBTVQH14'])['true_positives'], 2)
+
+    def test_document_scoring_deduplicates_articles_and_checks_gold_year(self):
+        gold = ['Điều 1 Luật Mẫu 2010', 'Điều 2 Luật Mẫu 2010',
+                'Điều 3 Luật Khác 2020']
+        predicted = ['Điều 1 Luật Mẫu 2010', 'Điều 8 Luật Mẫu 2010',
+                     'Điều 3 Luật Khác 2019']
+        score = score_submission(predicted, gold)['document_metrics']
+        self.assertEqual((score['true_positives'], score['gold_count'],
+                          score['predicted_count']), (1, 2, 2))
+        self.assertEqual((score['precision'], score['recall'], score['f1']),
+                         (0.5, 0.5, 0.5))
+        self.assertEqual(score['correct_answers'], [predicted[0]])
+        self.assertEqual(score['incorrect_answers'], [predicted[2]])
 
 
 if __name__ == '__main__':

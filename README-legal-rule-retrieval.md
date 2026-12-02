@@ -41,7 +41,7 @@ python3 -u -m legal_rule_retrieval run-dsh \
   --embedding-model nvidia/Nemotron-3-Embed-8B-BF16 \
   --base-url http://127.0.0.1:8000/v1 \
   --model YOUR_CHAT_MODEL \
-  --workers 4 --max-steps 24 --max-tokens 4096 --verbosity 1
+  --workers 4 --max-steps 24 --max-tokens 4096 --progress
 ```
 
 `--workers 4` runs up to four judgments at the same time in separate processes.
@@ -54,9 +54,15 @@ process, not the number of judgments. In multiprocess mode, result and
 conversation lines are written as judgments finish, so their order can differ
 from the input. Match rows by `id`.
 
+`--progress` displays a tqdm bar with completed judgments, total judgments,
+throughput, ETA, and counts by status. It counts nonblank task rows once before
+starting; the bar advances after each result is saved. Use `--verbosity 1` as
+well if you need detailed chat and tool logs, although those logs can interrupt
+the bar display.
+
 `--output-folder` (default: `output/`) contains these files automatically:
 
-- `rule_recall_results.jsonl`: one row per judgment.
+- `rule_recall_results.jsonl`: one compact row per judgment, without `trace`.
 - `rule_recall_conversations.jsonl`: one OpenAI-format conversation per judgment.
 - `rule_recall_summary.jsonl`: one row of aggregate metrics and status counts,
   written after the run completes.
@@ -138,7 +144,7 @@ chat error tracebacks. The conversation file has OpenAI-format `messages` and
   **citation year used in the benchmark label**, which need not be the first
   effective year in `ngay_co_hieu_luc`.
 
-Scoring always compares normalized document names. It compares the article and
+Article scoring always compares normalized document names. It compares the article and
 trailing citation year only when those fields appear in the gold answer. For
 example, gold `Nghị quyết 326/2016/UBTVQH14` matches submitted
 `Điều 23 Nghị quyết 326/2016/UBTVQH14 2016` by document name; the year inside
@@ -152,6 +158,33 @@ recall, F1, and tool-call counts. Each result JSONL row also includes the raw
 submitted citations classified against the usable gold citations. Equivalent
 citations are shown once in those two lists, matching the scoring counts. These
 fields are saved after the interaction and are never sent to the model.
+
+Each submission also receives `document_metrics`: precision, recall, F1,
+counts, and correct/incorrect citations at the **document level**. This score
+ignores article numbers and counts multiple submitted articles of the same
+document and year once. It compares the document and the trailing citation
+year when the gold label provides a year; a missing gold year is ignored for
+matching. The summary keeps the existing top-level article metrics and adds
+aggregate document metrics under `document_metrics`, including macro and micro
+precision, recall, and F1. Detailed model and tool interactions remain in
+`rule_recall_conversations.jsonl`.
+
+### Recalculate an old run offline
+
+An old results file with `expected_answer` and `submitted_rule_ids` can be
+rescored without loading FAISS or contacting either model server:
+
+```bash
+python3 -m legal_rule_retrieval rescore-results \
+  --results output/rule_recall_run/rule_recall_results.jsonl
+```
+
+This rewrites the results file in place with article and document scores,
+removes `trace`, and creates `rule_recall_summary.jsonl` in the same folder.
+The rewrite uses a temporary file so an invalid input row leaves the old
+results intact. To write the compact results and summary to another folder,
+add `--output-folder output/rescored_run`; the original results file is then
+preserved. The conversation file is left as it was.
 
 Macro precision is the average precision across scored judgments, giving each
 judgment equal weight. Micro precision is total correct citations divided by

@@ -10,9 +10,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from legal_rule_retrieval.__main__ import json_object
+from legal_rule_retrieval.__main__ import json_object, main
 from legal_rule_retrieval.python_runner import (ChatClient, _assistant_message,
                                                 run_benchmark, run_task)
+from legal_rule_retrieval.rescore import rescore_results
 from test_hf_benchmark import FakeChat, FakeEmbedder, make_corpus
 
 
@@ -132,18 +133,25 @@ class DirectRunnerTests(unittest.TestCase):
             with patch('legal_rule_retrieval.python_runner.ChatClient', return_value=scripted), \
                     patch('legal_rule_retrieval.python_runner.APIEmbedder',
                           return_value=FakeEmbedder()) as embedder_class, \
-                    patch('legal_rule_retrieval.python_runner.faiss.omp_set_num_threads') as set_threads:
+                    patch('legal_rule_retrieval.python_runner.faiss.omp_set_num_threads') as set_threads, \
+                    patch('legal_rule_retrieval.python_runner.tqdm') as progress:
                 output_folder = root / 'run'
                 summary = run_benchmark(tasks, output_folder, corpus_dir=corpus,
                                         base_url='http://localhost/v1',
-                                        model='mock', search_threads=1)
+                                        model='mock', search_threads=1,
+                                        show_progress=True)
+            self.assertEqual(progress.call_args.kwargs['total'], 1)
+            progress.return_value.__enter__.return_value.update.assert_called_once_with(1)
             set_threads.assert_called_once_with(1)
             self.assertEqual(embedder_class.call_args.args[:2],
                              (None, 'fake'))
             self.assertEqual(summary['statuses']['submitted'], 1)
             self.assertEqual(summary['micro_f1'], 1.0)
+            self.assertEqual(summary['document_metrics']['micro_f1'], 1.0)
             result = json.loads((output_folder / 'rule_recall_results.jsonl').read_text(
                 encoding='utf-8').strip())
+            self.assertNotIn('trace', result)
+            self.assertEqual(result['document_metrics']['f1'], 1.0)
             self.assertEqual(result['expected_answer'], [
                 'Điều 114 Luật Tố tụng hành chính 2010'])
             self.assertEqual(result['correct_answers'], [
@@ -226,7 +234,7 @@ class DirectRunnerTests(unittest.TestCase):
                     tasks, output_folder, corpus_dir=corpus, workspace_root=root / 'work',
                     base_url=base_url, embedding_base_url=base_url, model='mock',
                     embedding_model='served-alias',
-                    workers=2,
+                    workers=2, show_progress=True,
                     chat_extra_body={'chat_template_kwargs': {'thinking': False}})
                 summary_rows = (output_folder / 'rule_recall_summary.jsonl').read_text(
                     encoding='utf-8').splitlines()
@@ -250,6 +258,47 @@ class DirectRunnerTests(unittest.TestCase):
         self.assertTrue(embedding_requests)
         self.assertTrue(all(request['model'] == 'served-alias'
                             for request in embedding_requests))
+
+    def test_rescore_old_results_in_place_without_trace_or_models(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            source = folder / 'rule_recall_results.jsonl'
+            old_rows = [
+                {'id': '1', 'status': 'submitted',
+                 'expected_answer': ['Nghị quyết 326/2016/UBTVQH14'],
+                 'submitted_rule_ids': [
+                     'Điều 23 Nghị quyết 326/2016/UBTVQH14 2016',
+                     'Điều 24 Nghị quyết 326/2016/UBTVQH14 2016'],
+                 'metrics': {'tool_calls': 3, 'work_calls': 2, 'retrieval_calls': 2,
+                             'f1': 0.0}, 'trace': [{'observation': 'large'}]},
+                {'id': '2', 'status': 'llm_error',
+                 'expected_answer': ['Điều 1 Luật Mẫu 2010'],
+                 'submitted_rule_ids': [],
+                 'metrics': {'tool_calls': 0, 'work_calls': 0, 'retrieval_calls': 0},
+                 'trace': [{'error': 'timeout'}]},
+            ]
+            source.write_text(''.join(json.dumps(row, ensure_ascii=False) + '\n'
+                                      for row in old_rows), encoding='utf-8')
+            summary = rescore_results(source)
+            saved = [json.loads(line) for line in source.read_text(encoding='utf-8').splitlines()]
+            self.assertTrue(all('trace' not in row for row in saved))
+            self.assertEqual(saved[0]['metrics']['precision'], 0.5)
+            self.assertEqual(saved[0]['document_metrics']['precision'], 1.0)
+            self.assertEqual(summary['micro_precision'], 0.5)
+            self.assertEqual(summary['document_metrics']['micro_precision'], 1.0)
+            self.assertEqual(summary['statuses'], {'llm_error': 1, 'submitted': 1})
+            summary_path = folder / 'rule_recall_summary.jsonl'
+            self.assertEqual(json.loads(summary_path.read_text(encoding='utf-8')), summary)
+            self.assertEqual(main(['rescore-results', '--results', str(source)]), 0)
+
+    def test_rescore_keeps_source_on_invalid_row(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'rule_recall_results.jsonl'
+            original = json.dumps({'status': 'submitted', 'metrics': {}}) + '\n'
+            source.write_text(original, encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'submitted_rule_ids'):
+                rescore_results(source)
+            self.assertEqual(source.read_text(encoding='utf-8'), original)
 
 
 if __name__ == '__main__':
