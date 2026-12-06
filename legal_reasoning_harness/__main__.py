@@ -1,4 +1,4 @@
-"""Run document-level legal retrieval against a downloaded Hugging Face corpus."""
+"""Run Vietnamese legal reasoning benchmarks against a local document corpus."""
 
 import argparse
 import json
@@ -23,8 +23,8 @@ def json_object(value):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    run = commands.add_parser('run-python', aliases=['run-dsh'],
-                              help='Run the document-level legal tool loop in Python')
+    run = commands.add_parser('run-recall', aliases=['run-python', 'run-dsh'],
+                              help='Run the rule recall tool loop')
     run.add_argument('--corpus-dir', type=Path,
                      default=ROOT / 'input' / 'vietnamese-legal-corpus')
     run.add_argument('--tasks', type=Path, default=ROOT / 'input' / 'rule_recall.jsonl')
@@ -53,15 +53,46 @@ def main(argv=None):
     run.add_argument('--verbosity', type=int, choices=(0, 1, 2), default=0)
     run.add_argument('--progress', action='store_true',
                      help='Show completed judgments, total judgments, rate, and ETA')
-    rescore = commands.add_parser('rescore-results',
-                                  help='Recompute scores and compact an old results JSONL offline')
+    rescore = commands.add_parser('rescore-recall', aliases=['rescore-results'],
+                                  help='Recompute rule recall scores and compact old results offline')
     rescore.add_argument('--results', type=Path, required=True,
                          help='Existing per-sample results JSONL with expected_answer and submitted_rule_ids')
     rescore.add_argument('--output-folder', type=Path,
                          help='Destination folder (default: parent folder of --results)')
+    conclusion = commands.add_parser('run-conclusion',
+                                     help='Predict a judicial conclusion, optionally use legal tools, and judge it by rubric')
+    conclusion.add_argument('--tasks', type=Path, default=ROOT / 'input' / 'rule_conclusion.jsonl')
+    conclusion.add_argument('--corpus-dir', type=Path,
+                            default=ROOT / 'input' / 'vietnamese-legal-corpus')
+    conclusion.add_argument('--output-folder', type=Path,
+                            default=ROOT / 'output' / 'rule_conclusion_run')
+    conclusion.add_argument('--base-url', required=True)
+    conclusion.add_argument('--model', required=True)
+    conclusion.add_argument('--judge-base-url', required=True)
+    conclusion.add_argument('--judge-model', required=True)
+    conclusion.add_argument('--embedding-base-url', required=True)
+    conclusion.add_argument('--embedding-model', help='Default: model in corpus manifest')
+    conclusion.add_argument('--api-key-env', default='VLLM_API_KEY')
+    conclusion.add_argument('--judge-api-key-env', default='JUDGE_API_KEY')
+    conclusion.add_argument('--embedding-api-key-env', default='EMBEDDING_API_KEY')
+    conclusion.add_argument('--extra-body', type=json_object)
+    conclusion.add_argument('--judge-extra-body', type=json_object)
+    conclusion.add_argument('--max-steps', type=int, default=24)
+    conclusion.add_argument('--max-tokens', type=int, default=4096)
+    conclusion.add_argument('--judge-max-tokens', type=int, default=4096)
+    conclusion.add_argument('--request-timeout', type=int, default=600)
+    conclusion.add_argument('--workers', type=int, default=1)
+    conclusion.add_argument('--search-threads', type=int, default=1)
+    conclusion.add_argument('--limit', type=int, help='Evaluate only the first N tasks')
+    conclusion.add_argument('--skill-path', type=Path,
+                            default=ROOT / 'legal_reasoning_harness' / 'skills' / 'skill_judicial_conclusion_e2e.md')
+    conclusion.add_argument('--judge-prompt', type=Path,
+                            default=ROOT / 'prompt' / 'judge_conclusion_prompt.txt')
+    conclusion.add_argument('--progress', action='store_true')
+    conclusion.add_argument('--verbosity', type=int, choices=(0, 1), default=0)
     args = parser.parse_args(argv)
 
-    if args.command == 'rescore-results':
+    if args.command in ('rescore-recall', 'rescore-results'):
         from .rescore import rescore_results
         try:
             summary = rescore_results(args.results, args.output_folder)
@@ -71,6 +102,37 @@ def main(argv=None):
         print(f'Rescored {summary["tasks"]} samples; compact results and summary saved in {folder}')
         print(json.dumps(summary, ensure_ascii=False))
         return 0
+
+    if args.command == 'run-conclusion':
+        if not 1 <= args.workers <= 64 or not 1 <= args.search_threads <= 8:
+            parser.error('--workers must be 1..64 and --search-threads must be 1..8')
+        if args.limit is not None and args.limit < 1:
+            parser.error('--limit must be positive')
+        if min(args.max_steps, args.max_tokens, args.judge_max_tokens, args.request_timeout) < 1:
+            parser.error('step, token, and timeout limits must be positive')
+        for name in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'MKL_NUM_THREADS'):
+            os.environ[name] = str(args.search_threads)
+        from .conclusion_runner import run_benchmark as run_conclusion
+        try:
+            summary = run_conclusion(
+                args.tasks, args.output_folder, corpus_dir=args.corpus_dir,
+                base_url=args.base_url, model=args.model,
+                judge_base_url=args.judge_base_url, judge_model=args.judge_model,
+                embedding_base_url=args.embedding_base_url,
+                embedding_model=args.embedding_model,
+                api_key=os.getenv(args.api_key_env, 'dummy'),
+                judge_api_key=os.getenv(args.judge_api_key_env, 'dummy'),
+                embedding_api_key=os.getenv(args.embedding_api_key_env, 'dummy'),
+                max_steps=args.max_steps, max_tokens=args.max_tokens,
+                judge_max_tokens=args.judge_max_tokens,
+                extra_body=args.extra_body, judge_extra_body=args.judge_extra_body,
+                request_timeout=args.request_timeout, workers=args.workers,
+                search_threads=args.search_threads, limit=args.limit,
+                show_progress=args.progress, verbosity=args.verbosity,
+                skill_path=args.skill_path, judge_prompt_path=args.judge_prompt)
+        except (FileNotFoundError, ValueError) as exc:
+            parser.error(str(exc))
+        return 0 if summary['complete_score'] else 1
 
     if not 1 <= args.search_threads <= 8:
         parser.error('--search-threads must be between 1 and 8')
@@ -90,7 +152,7 @@ def main(argv=None):
         os.environ[name] = str(args.search_threads)
 
     from .hf_database import require_corpus
-    from .python_runner import run_benchmark
+    from .rule_recall_runner import run_benchmark
 
     try:
         require_corpus(args.corpus_dir)

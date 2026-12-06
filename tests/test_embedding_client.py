@@ -7,8 +7,8 @@ import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from legal_rule_retrieval.embedding import APIEmbedder
-from legal_rule_retrieval.harness import ToolSession
+from legal_reasoning_harness.embedding import APIEmbedder
+from legal_reasoning_harness.harness import ToolSession
 
 
 class EmbeddingClientTests(unittest.TestCase):

@@ -10,10 +10,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from legal_rule_retrieval.__main__ import json_object, main
-from legal_rule_retrieval.python_runner import (ChatClient, _assistant_message,
+from legal_reasoning_harness.__main__ import json_object, main
+from legal_reasoning_harness.rule_recall_runner import (ChatClient, _assistant_message,
                                                 run_benchmark, run_task)
-from legal_rule_retrieval.rescore import rescore_results
+from legal_reasoning_harness.rescore import rescore_results
 from test_hf_benchmark import FakeChat, FakeEmbedder, make_corpus
 
 
@@ -130,11 +130,11 @@ class DirectRunnerTests(unittest.TestCase):
                 ('search_legal_rules', {'query': 'tố tụng hành chính', 'top_k': 1}),
                 ('submit_rules', {'rule_ids': ['Điều 114 Luật Tố tụng hành chính 2010']}),
             ])
-            with patch('legal_rule_retrieval.python_runner.ChatClient', return_value=scripted), \
-                    patch('legal_rule_retrieval.python_runner.APIEmbedder',
+            with patch('legal_reasoning_harness.rule_recall_runner.ChatClient', return_value=scripted), \
+                    patch('legal_reasoning_harness.rule_recall_runner.APIEmbedder',
                           return_value=FakeEmbedder()) as embedder_class, \
-                    patch('legal_rule_retrieval.python_runner.faiss.omp_set_num_threads') as set_threads, \
-                    patch('legal_rule_retrieval.python_runner.tqdm') as progress:
+                    patch('legal_reasoning_harness.rule_recall_runner.faiss.omp_set_num_threads') as set_threads, \
+                    patch('legal_reasoning_harness.rule_recall_runner.tqdm') as progress:
                 output_folder = root / 'run'
                 summary = run_benchmark(tasks, output_folder, corpus_dir=corpus,
                                         base_url='http://localhost/v1',

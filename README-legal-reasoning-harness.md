@@ -1,7 +1,12 @@
-# Legal rule retrieval benchmark
+# Vietnamese legal reasoning harness
+
+This package runs two benchmarks: **rule recall** and **end-to-end judicial
+conclusion**. Both use the local Vietnamese legal corpus for optional retrieval.
+
+## Rule recall
 
 The agent's rule recall instructions are in
-[`legal_rule_retrieval/skills/skill_rule_recall.md`](legal_rule_retrieval/skills/skill_rule_recall.md).
+[`legal_reasoning_harness/skills/skill_rule_recall.md`](legal_reasoning_harness/skills/skill_rule_recall.md).
 
 The benchmark reads `input/rule_recall.jsonl` and a **local snapshot** of
 [`Hiepppp/vietnamese-legal-corpus`](https://huggingface.co/datasets/Hiepppp/vietnamese-legal-corpus).
@@ -24,7 +29,7 @@ hf download Hiepppp/vietnamese-legal-corpus --repo-type dataset \
 The runner checks for these files and prints this download command if any are
 missing. The FAISS index is about 2.8 GB; allow additional RAM for loading it.
 Install the benchmark dependencies with
-`python3 -m pip install -r requirements-legal-rule-retrieval.txt`.
+`python3 -m pip install -r requirements-legal-reasoning-harness.txt`.
 
 ## 2. Run
 
@@ -33,7 +38,7 @@ Host the **same embedding model** used to build the corpus,
 endpoint. Host a chat model with OpenAI-compatible tool calls separately.
 
 ```bash
-python3 -u -m legal_rule_retrieval run-dsh \
+python3 -u -m legal_reasoning_harness run-recall \
   --corpus-dir input/vietnamese-legal-corpus \
   --tasks input/rule_recall.jsonl \
   --output-folder output/rule_recall_run \
@@ -109,16 +114,16 @@ reasoning. If it remains empty, inspect a direct chat response and check that
 the model server has a compatible reasoning parser enabled. With `--verbosity 2`,
 each `llm_response` trace also lists which reasoning fields the server returned.
 
-`run-python` is an alias for `run-dsh`. The default corpus and tasks paths are
+`run-python` and `run-dsh` are aliases for `run-recall`. The default corpus and tasks paths are
 the two paths above, so those flags may be omitted. The benchmark requires no
 Hugging Face connection after the snapshot is downloaded. It loads the FAISS
 index once and sends only `sample["input"]` to the model; `expected_answer` is
 kept private for scoring. The system prompt loads
-`legal_rule_retrieval/skills/skill_rule_recall.md` once per process, followed
+`legal_reasoning_harness/skills/skill_rule_recall.md` once per process, followed
 by the harness-specific citation and tool-use requirements.
 
 The tool descriptions are defined once in `TOOL_SPECS` in
-`legal_rule_retrieval/harness.py`. `python_runner.py` converts them to native
+`legal_reasoning_harness/harness.py`. `rule_recall_runner.py` converts them to native
 OpenAI function schemas; `mcp_server.py` uses the same descriptions.
 
 `--verbosity 0` prints completed tasks; `1` shows each chat and tool step;
@@ -175,7 +180,7 @@ An old results file with `expected_answer` and `submitted_rule_ids` can be
 rescored without loading FAISS or contacting either model server:
 
 ```bash
-python3 -m legal_rule_retrieval rescore-results \
+python3 -m legal_reasoning_harness rescore-recall \
   --results output/rule_recall_run/rule_recall_results.jsonl
 ```
 
@@ -196,3 +201,55 @@ micro divides total correct citations by total gold citations.
 
 The benchmark runs entirely through this repository's Python tool loop; it
 does not install the DeepSeek Harness SDK or require its MCP runtime.
+
+## End-to-end judicial conclusion benchmark
+
+`run-conclusion` uses `input/rule_conclusion.jsonl`. The evaluated agent sees
+only `input.facts_clean` and the optional legal tools. It uses
+`legal_reasoning_harness/skills/skill_judicial_conclusion_e2e.md` as its system
+instructions and finishes with a Vietnamese judicial conclusion. The
+`submit_rules` tool is excluded because this task ends with a written answer.
+The judge receives the full `input` object, `expected_answer`,
+`rubrics.criteria`, and the agent's final answer. Its system prompt comes from
+`prompt/judge_conclusion_prompt.txt`. The gold answer and rubric are never in
+the evaluated agent's messages.
+
+Run a small subset first:
+
+```bash
+python3 -u -m legal_reasoning_harness run-conclusion \
+  --tasks input/rule_conclusion.jsonl \
+  --corpus-dir input/vietnamese-legal-corpus \
+  --output-folder output/rule_conclusion_run \
+  --embedding-base-url http://127.0.0.1:8001/v1 \
+  --embedding-model nvidia/Nemotron-3-Embed-8B-BF16 \
+  --base-url http://127.0.0.1:8000/v1 --model YOUR_AGENT_MODEL \
+  --judge-base-url http://127.0.0.1:8002/v1 --judge-model YOUR_JUDGE_MODEL \
+  --workers 4 --limit 10 --progress
+```
+
+Remove `--limit 10` for the full file. `--workers` processes independent
+judgments in parallel and loads the corpus once in a shared process. The
+agent may use any available legal or note-taking tool, or answer directly.
+`--max-steps` includes the final answer turn; the last turn is sent without
+tools so the agent can finish. Use `--extra-body` and `--judge-extra-body`
+independently for model-specific reasoning settings. Credentials come from
+`VLLM_API_KEY`, `JUDGE_API_KEY`, and `EMBEDDING_API_KEY` by default; the
+corresponding `--*-api-key-env` flags change those variable names.
+
+The output folder contains:
+
+- `rule_conclusion_results.jsonl`: one conclusion, rubric scores, status,
+  tool counts, and optional error per sample.
+- `rule_conclusion_conversations.jsonl`: one OpenAI-format agent conversation
+  with `messages` and `tools` per sample, without the gold answer or rubric.
+- `rule_conclusion_summary.jsonl`: one aggregate row with the mean Conclusion
+  Score, category means, status counts, and score completeness.
+
+Each rubric criterion gets 0, 1, or 2 points. A sample's Conclusion Score is
+`sum(criterion points) / (2 * criterion count)`. If the judge returns `null`
+for a criterion because of a reference problem, that sample is marked
+`needs_review` and omitted from the mean; `complete_score` becomes false.
+The CLI exits nonzero if any selected sample lacks a score. This follows the
+criterion scoring and aggregate definition in
+[LegalConclusion](https://github.com/nhatminz/LegalConclusion).

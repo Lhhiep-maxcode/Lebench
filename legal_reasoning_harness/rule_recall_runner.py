@@ -157,13 +157,16 @@ class ChatClient:
         self.timeout, self.max_tokens = timeout, max_tokens
         self.extra_body = dict(extra_body)
 
-    def complete(self, messages):
+    def complete(self, messages, *, tools=None):
         # reasoning_content is kept in the saved trace; it is not a standard
         # Chat Completions request field, so omit it from follow-up requests.
         wire_messages = [{k: v for k, v in message.items() if k != 'reasoning_content'}
                          for message in messages]
-        payload = {'model': self.model, 'messages': wire_messages, 'tools': TOOLS,
-                   'tool_choice': 'auto', 'max_tokens': self.max_tokens, 'stream': False}
+        active_tools = TOOLS if tools is None else tools
+        payload = {'model': self.model, 'messages': wire_messages,
+                   'max_tokens': self.max_tokens, 'stream': False}
+        if active_tools:
+            payload.update({'tools': active_tools, 'tool_choice': 'auto'})
         payload.update(self.extra_body)
         request = urllib.request.Request(
             self.url, data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),

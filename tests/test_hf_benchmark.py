@@ -11,10 +11,10 @@ from pathlib import Path
 import faiss
 import numpy as np
 
-from legal_rule_retrieval.citation_scoring import citation_key, score_submission
-from legal_rule_retrieval.harness import TOOL_SPECS, ToolSession
-from legal_rule_retrieval.hf_database import HFDocumentDatabase, require_corpus
-from legal_rule_retrieval.python_runner import TOOLS, run_task
+from legal_reasoning_harness.citation_scoring import citation_key, score_submission
+from legal_reasoning_harness.harness import TOOL_SPECS, ToolSession
+from legal_reasoning_harness.hf_database import HFDocumentDatabase, require_corpus
+from legal_reasoning_harness.rule_recall_runner import TOOLS, run_task
 
 
 class FakeEmbedder:
@@ -89,7 +89,7 @@ class HFBenchmarkTests(unittest.TestCase):
             async def check():
                 params = StdioServerParameters(
                     command=sys.executable,
-                    args=['-m', 'legal_rule_retrieval.mcp_server',
+                    args=['-m', 'legal_reasoning_harness.mcp_server',
                           '--corpus-dir', str(corpus), '--gold-path', str(gold),
                           '--workspace-root', str(root / 'work'), '--task-id', 'case',
                           '--submission-path', str(submission),
