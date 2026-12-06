@@ -1,11 +1,14 @@
 """Label-level Rule Recall harness solvability verification, without an LLM."""
 
 import argparse
+import difflib
+import gzip
 import hashlib
 import json
 import os
 import re
 import sys
+import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -22,6 +25,129 @@ class InfrastructureError(RuntimeError):
 
 
 ARTICLE = re.compile(r'\bĐiều[ \t]+(?P<number>\d+[a-z]?)(?![0-9A-Za-z])', re.I)
+
+
+def fold(value):
+    text = unicodedata.normalize('NFKD', str(value).upper().replace('Đ', 'D').replace('Ð', 'D'))
+    return ''.join(char for char in text if not unicodedata.combining(char))
+
+
+def number_key(value):
+    """Normalize spacing, case and Vietnamese diacritics in legal document numbers."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = fold(value).replace('–', '-').replace('—', '-')
+    text = re.sub(r'^\s*SO\s*:?', '', text)
+    return re.sub(r'\s+', '', text).strip('.,;:') or None
+
+
+def title_key(value):
+    return re.sub(r'[^A-Z0-9]+', ' ', fold(value)).strip()
+
+
+class NumberIndex:
+    """Map gold document numbers to corpus IDs; resolve search hits by corpus metadata."""
+
+    def __init__(self, database, by_number):
+        self.database = database
+        self.by_number = by_number
+        self._hit_numbers = {item['id']: key for key, items in by_number.items()
+                             for item in items}
+
+    @classmethod
+    def from_corpus(cls, database, required_numbers, cache_path, fingerprint, *, resume=False,
+                    progress=False):
+        cache_path = Path(cache_path)
+        if resume and cache_path.is_file():
+            cached = json.loads(cache_path.read_text(encoding='utf-8'))
+            if cached.get('fingerprint') != fingerprint:
+                raise ValueError('Document-number index does not match this dataset or corpus')
+            return cls(database, cached['by_number'])
+        by_number = {key: [] for key in required_numbers}
+        # id_map titles are already in memory. They usually contain the official
+        # number; verify short-listed rows against the actual corpus metadata.
+        if required_numbers:
+            pattern = re.compile(r'(?<![A-Z0-9])(?:' + '|'.join(
+                re.escape(key) for key in sorted(required_numbers, key=len, reverse=True)) +
+                r')(?![A-Z0-9])')
+            for identifier, title in tqdm(zip(database.ids, database.titles),
+                                          total=len(database.ids), desc='Indexing document numbers',
+                                          unit='doc', disable=not progress):
+                if not title or not pattern.search(fold(title)):
+                    continue
+                try:
+                    row = database._row(identifier)
+                except Exception as exc:
+                    raise InfrastructureError(f'Cannot inspect document {identifier}: {exc}') from exc
+                key = number_key(row.get('so_ky_hieu'))
+                if key in by_number:
+                    by_number[key].append({'id': identifier, 'title': row.get('title'),
+                                           'number': row.get('so_ky_hieu')})
+        missing = {key for key, items in by_number.items() if not items}
+        # Some corpus titles omit their number. Scan full metadata only if a
+        # required number could not be found through the title index.
+        if missing:
+            position = 0
+            try:
+                with tqdm(total=len(database.ids), desc='Scanning unindexed numbers',
+                          unit='doc', disable=not progress) as bar:
+                    for shard in range((len(database.ids) + database.shard_rows - 1) // database.shard_rows):
+                        path = database.directory / 'data' / f'train-{shard:05d}.jsonl.gz'
+                        with gzip.open(path, 'rt', encoding='utf-8') as stream:
+                            for line in stream:
+                                try:
+                                    row = json.loads(line)
+                                    identifier = str(row['id'])
+                                    if identifier != database.ids[position]:
+                                        raise ValueError('Shard ID differs from id_map.jsonl')
+                                except (ValueError, KeyError, IndexError) as exc:
+                                    raise InfrastructureError(
+                                        f'Invalid corpus shard {path}, row {position}: {exc}') from exc
+                                key = number_key(row.get('so_ky_hieu'))
+                                if key in missing:
+                                    by_number[key].append({'id': identifier, 'title': row.get('title'),
+                                                           'number': row.get('so_ky_hieu')})
+                                position += 1
+                                bar.update(1)
+            except (OSError, UnicodeError) as exc:
+                raise InfrastructureError(f'Cannot scan corpus shards: {exc}') from exc
+            if position != len(database.ids):
+                raise InfrastructureError('Corpus shards and ID map have different row counts')
+        payload = {'fingerprint': fingerprint, 'by_number': by_number}
+        temp = cache_path.with_suffix('.json.tmp')
+        with private_text_output(temp) as stream:
+            json.dump(payload, stream, ensure_ascii=False)
+        temp.replace(cache_path)
+        return cls(database, by_number)
+
+    def returned_number(self, rule_id):
+        rule_id = str(rule_id)
+        if rule_id in self._hit_numbers:
+            return self._hit_numbers[rule_id]
+        try:
+            row = self.database._row(rule_id)
+        except Exception as exc:
+            raise InfrastructureError(f'Cannot inspect search hit {rule_id}: {exc}') from exc
+        key = number_key(row.get('so_ky_hieu'))
+        self._hit_numbers[rule_id] = key
+        return key
+
+    def resolve(self, number, expected_title):
+        key = number_key(number)
+        if key is None:
+            return None, 'missing_ground_truth_document_number', []
+        matches = self.by_number.get(key, [])
+        ids = [item['id'] for item in matches]
+        if not matches:
+            return None, 'document_number_not_found', ids
+        if len(matches) == 1:
+            return ids[0], None, ids
+        expected = title_key(expected_title)
+        scores = sorted(((difflib.SequenceMatcher(None, expected, title_key(item['title'])).ratio(),
+                          item['id']) for item in matches), reverse=True)
+        if scores[0][0] >= 0.55 and scores[0][0] - scores[1][0] >= 0.08:
+            return scores[0][1], None, ids
+        return None, 'ambiguous_document_number', ids
 
 
 def article_heading_pattern(citation):
@@ -91,13 +217,16 @@ def _failure(tool, reason):
     return {'tool': tool, 'reason': reason}
 
 
-def verify_label(entry, citation, index, sample_id, session, search_cache, get_cache, workspace_root):
+def verify_label(entry, citation, index, sample_id, session, search_cache, get_cache,
+                 workspace_root, number_index):
     docs = entry.get('location', {}).get('docs', {})
-    title, rule_id = docs.get('title'), docs.get('lawId')
-    rule_id = str(rule_id) if rule_id is not None else None
+    title, number = docs.get('title'), docs.get('number')
+    rule_id, resolution_error, candidate_ids = number_index.resolve(number, title)
     failures = []
-    search = {'input': {'query': title, 'top_k': 1}, 'ground_truth': {'title': title},
-              'output': {'title': None, 'document_id': None}, 'success': 0}
+    search = {'input': {'query': title, 'top_k': 1},
+              'ground_truth': {'title': title, 'number': number},
+              'output': {'title': None, 'document_id': None, 'number': None},
+              'match_basis': 'corpus_document_number', 'success': 0}
     if not isinstance(title, str) or not title.strip():
         failures.append(_failure('search', 'missing_expected_title'))
     else:
@@ -111,25 +240,37 @@ def verify_label(entry, citation, index, sample_id, session, search_cache, get_c
         if not isinstance(hits, list) or any(not isinstance(hit, dict) for hit in hits):
             raise InfrastructureError(f'{sample_id}[{index}] search_legal_rules returned malformed results')
         hit = hits[0] if hits else {}
-        search['output'] = {'title': hit.get('title'), 'document_id': hit.get('id')}
-        search['success'] = int(hit.get('title') == title)
+        if hits and hit.get('id') is None:
+            raise InfrastructureError(f'{sample_id}[{index}] search_legal_rules returned a hit without an ID')
+        returned_number = number_index.returned_number(hit['id']) if hits and hit.get('id') is not None else None
+        search['output'] = {'title': hit.get('title'), 'document_id': hit.get('id'),
+                            'number': returned_number}
+        search['success'] = int(number_key(number) is not None and
+                                returned_number == number_key(number))
         if not search['success']:
-            failures.append(_failure('search', 'no_result' if not hits else 'title_mismatch'))
+            reason = ('no_result' if not hits else
+                      'missing_ground_truth_document_number' if number_key(number) is None else
+                      'returned_document_number_missing' if returned_number is None else
+                      'document_number_mismatch')
+            failures.append(_failure('search', reason))
 
     article, pattern = article_heading_pattern(citation)
-    get = {'input': {'rule_id': rule_id}, 'expected_article': article,
+    get = {'input': {'document_number': number, 'rule_id': rule_id},
+           'source_law_id': docs.get('lawId'),
+           'candidate_document_ids': candidate_ids, 'expected_article': article,
            'regex_pattern': pattern, 'matched_article_heading': None,
            'matched_content': None, 'output': {'document_id': None, 'content_preview': None},
            'success': 0}
     if rule_id is None:
-        failures.append(_failure('get', 'missing_ground_truth_document_id'))
+        failures.append(_failure('get', resolution_error))
     else:
         if rule_id not in get_cache:
             try:
                 get_cache[rule_id] = session.dispatch('get_legal_rule', {'rule_id': rule_id})
             except ValueError as exc:
                 if str(exc) == 'Unknown rule_id':
-                    get_cache[rule_id] = None
+                    raise InfrastructureError(
+                        f'{sample_id}[{index}] mapped document ID {rule_id} vanished from corpus') from exc
                 else:
                     raise InfrastructureError(f'{sample_id}[{index}] get_legal_rule: {exc}') from exc
             except Exception as exc:
@@ -221,11 +362,35 @@ def summarize(results):
             'failure_statistics': {tool: dict(sorted(values.items())) for tool, values in reasons.items()}}
 
 
-def run(dataset, output_dir, database, *, resume=False, progress=False, config=None):
+def write_failed_labels(results, path):
+    """Atomically write one record per failed citation occurrence."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(path.suffix + '.tmp')
+    count = 0
+    with private_text_output(temp) as stream:
+        for result in results:
+            for label in result['citations']:
+                if label['feasible']:
+                    continue
+                record = {'sample_id': result['sample_id'], 'index': label['index'],
+                          'citation': label['citation'],
+                          'search': label['search'], 'get': label['get'],
+                          'submit': label['submit'],
+                          'failure_reasons': label['failure_reasons']}
+                stream.write(json.dumps(record, ensure_ascii=False) + '\n')
+                count += 1
+    temp.replace(path)
+    return count
+
+
+def run(dataset, output_dir, database, *, resume=False, progress=False, config=None,
+        number_index=None):
     dataset, output_dir = Path(dataset), Path(output_dir)
     tasks = _tasks(dataset)
     output_dir.mkdir(parents=True, exist_ok=True)
     results_path = output_dir / 'solvability_results.jsonl'
+    failed_path = output_dir / 'solvability_failed_labels.jsonl'
     summary_path = output_dir / 'solvability_summary.json'
     meta_path = output_dir / 'solvability_checkpoint_meta.json'
     metadata = {'dataset_sha256': _sha256(dataset),
@@ -245,6 +410,13 @@ def run(dataset, output_dir, database, *, resume=False, progress=False, config=N
             json.dump(metadata, stream)
         with private_text_output(results_path):
             pass
+    if number_index is None:
+        required = {number_key(entry['location']['docs'].get('number'))
+                    for task in tasks for entry in task['document']}
+        required.discard(None)
+        number_index = NumberIndex.from_corpus(
+            database, required, output_dir / 'solvability_number_index.json',
+            metadata, resume=resume, progress=progress)
     search_cache, get_cache = {}, {}
     session = ToolSession(database, output_dir / 'tool_workspaces', 'solvability-shared')
     with results_path.open('a', encoding='utf-8') as stream, \
@@ -253,7 +425,8 @@ def run(dataset, output_dir, database, *, resume=False, progress=False, config=N
         for task in tasks[len(completed):]:
             sample_id = str(task['id'])
             labels = [verify_label(entry, citation, index, sample_id, session,
-                                   search_cache, get_cache, output_dir / 'tool_workspaces')
+                                   search_cache, get_cache, output_dir / 'tool_workspaces',
+                                   number_index)
                       for index, (entry, citation) in enumerate(zip(task['document'], task['expected_answer']))]
             result = {'sample_id': sample_id, 'expected_answer': task['expected_answer'],
                       'citations': labels,
@@ -265,6 +438,7 @@ def run(dataset, output_dir, database, *, resume=False, progress=False, config=N
             completed.append(result)
             bar.update(1)
     summary = summarize(completed)
+    write_failed_labels(completed, failed_path)
     temp = summary_path.with_suffix('.json.tmp')
     with private_text_output(temp) as stream:
         json.dump(summary, stream, ensure_ascii=False, indent=2)
@@ -276,8 +450,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--dataset', type=Path, default=Path('input/rule_recall.jsonl'))
     parser.add_argument('--output-dir', type=Path, required=True)
+    parser.add_argument('--from-results', type=Path,
+                        help='Export failed labels from saved results without running tools')
     parser.add_argument('--corpus-dir', type=Path, default=Path('input/vietnamese-legal-corpus'))
-    parser.add_argument('--embedding-base-url', required=True)
+    parser.add_argument('--embedding-base-url')
     parser.add_argument('--embedding-model', help='Default: corpus manifest embedding_model')
     parser.add_argument('--embedding-api-key-env', default='EMBEDDING_API_KEY')
     parser.add_argument('--request-timeout', type=int, default=120)
@@ -285,6 +461,13 @@ def main(argv=None):
     parser.add_argument('--resume', action='store_true')
     parser.add_argument('--progress', action='store_true')
     args = parser.parse_args(argv)
+    if args.from_results is not None:
+        count = write_failed_labels(rows(args.from_results),
+                                    args.output_dir / 'solvability_failed_labels.jsonl')
+        print(f'Exported {count} failed labels to {args.output_dir / "solvability_failed_labels.jsonl"}')
+        return 0
+    if not args.embedding_base_url:
+        parser.error('--embedding-base-url is required unless --from-results is used')
     if args.request_timeout < 1 or not 1 <= args.search_threads <= 8:
         parser.error('request-timeout must be positive and search-threads must be 1..8')
     for name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
