@@ -4,7 +4,7 @@
 
 Hãy tiếp cận tình huống như người nghiên cứu pháp luật đang chuẩn bị hệ thống căn cứ pháp lý để Tòa án giải quyết một vụ việc tại Việt Nam.
 
-Đầu vào là tình huống thực tế (Facts), có thể kèm các vấn đề pháp lý (Issues), loại vụ việc và thông tin về thời điểm hoặc giai đoạn giải quyết. Nhiệm vụ là tìm đầy đủ nhất có thể các văn bản pháp luật và quy phạm có khả năng áp dụng để giải quyết vụ việc, bao gồm cả căn cứ nội dung, tố tụng và các vấn đề phát sinh có liên quan.
+Đầu vào là tình huống thực tế (Facts), có thể kèm các vấn đề pháp lý (Issues), loại vụ việc và thông tin về thời điểm hoặc giai đoạn giải quyết. Nhiệm vụ là tìm đầy đủ nhất có thể các văn bản pháp luật và quy phạm **thực sự cần thiết để giải quyết các vấn đề pháp lý từ Facts và Issues**, gồm căn cứ nội dung và căn cứ bổ trợ có ảnh hưởng thực chất đến kết quả; không mở rộng sang thủ tục, án phí hoặc thi hành án thường lệ chỉ vì chúng xuất hiện trong bản án.
 
 **Ưu tiên recall cao, đồng thời tối ưu precision.** Tìm kiếm rộng để tránh bỏ sót căn cứ, nhưng chỉ đưa vào kết quả những căn cứ có liên hệ pháp lý cụ thể với tình huống. Không tăng số lượng bằng văn bản chỉ trùng từ khóa, sai thời kỳ, sai phạm vi điều chỉnh hoặc không phục vụ việc giải quyết vụ việc.
 
@@ -28,13 +28,24 @@ Với từng vấn đề, rà soát các lớp căn cứ sau:
 |---|---|
 | Nội dung | Quy định xác lập, thay đổi, chấm dứt quyền và nghĩa vụ; điều kiện, yếu tố cấu thành, ngoại lệ, căn cứ phát sinh hoặc loại trừ trách nhiệm. |
 | Chuyên ngành | Quy định riêng về đối tượng, hoạt động, chủ thể hoặc lĩnh vực đang được xem xét; quan hệ giữa luật chung và luật chuyên ngành. |
-| Tố tụng | Thẩm quyền, điều kiện giải quyết, thời hiệu/thời hạn, tư cách tham gia tố tụng, chứng minh, chứng cứ, thủ tục tương ứng với giai đoạn vụ việc. |
+| Tố tụng | Chỉ những quy định tố tụng ảnh hưởng thực chất đến việc giải quyết Issue; không lấy căn cứ về thẩm quyền Tòa án, sự có mặt/vắng mặt hoặc các bước tố tụng thông thường chỉ vì chúng xuất hiện trong bản án. |
 | Hướng dẫn áp dụng | Văn bản quy định chi tiết, hướng dẫn thi hành, hướng dẫn xét xử; các dẫn chiếu cần thiết để hiểu hoặc áp dụng quy phạm. |
 | Hậu quả pháp lý | Chế tài, hình phạt, miễn giảm, bồi thường, hoàn trả, lãi, xử lý tài sản, bảo vệ quyền của người có liên quan. |
-| Chi phí và thi hành | Án phí, lệ phí, miễn giảm, chi phí tố tụng; thi hành án hoặc thực hiện quyết định trong phạm vi liên quan. |
+| Chi phí và thi hành | Không truy hồi căn cứ về án phí, chi phí tố tụng hình sự hoặc thủ tục thi hành án thường lệ; phân biệt với căn cứ xác định nghĩa vụ thanh toán, bồi thường, hoàn trả hoặc xử lý tài sản là nội dung tranh chấp. |
 | Hiệu lực và chuyển tiếp | Căn cứ lựa chọn phiên bản pháp luật, sửa đổi, thay thế, điều khoản chuyển tiếp và ngoại lệ về thời gian. |
 
-Đây là danh mục để kiểm tra độ bao phủ, không phải yêu cầu trả về đủ mọi lớp trong mọi vụ việc. Một căn cứ về tố tụng, án phí hoặc thi hành án có thể liên quan dù Issues không nêu rõ, nếu đó là vấn đề mà loại quyết định đang được xem xét đòi hỏi giải quyết. Không lấy toàn bộ chương luật tố tụng hoặc giả định một giai đoạn chưa được xác định.
+Đây là danh mục để kiểm tra độ bao phủ, không phải yêu cầu trả về đủ mọi lớp trong mọi vụ việc. **Không tự mở rộng sang căn cứ về tố tụng thường lệ, án phí hoặc thi hành án chỉ vì Tòa án thường phải đề cập chúng trong bản án hoặc vì Issues không nêu rõ.** Không lấy toàn bộ chương luật tố tụng hoặc giả định một giai đoạn chưa được xác định.
+
+### 2.1. Các căn cứ thường lệ nằm ngoài phạm vi truy hồi
+
+**Không đưa vào kết quả các căn cứ sau khi chúng chỉ là thủ tục chung, thông báo theo mẫu hoặc hệ quả thường lệ của việc xét xử, không trực tiếp quyết định Issue:**
+
+- **Kháng cáo/kháng nghị:** thông báo quyền kháng cáo, thời hạn kháng cáo, quyền kháng nghị thông thường và nơi nộp hoặc thực hiện thủ tục kháng cáo.
+- **Thi hành án:** phối hợp hành chính giữa cơ quan thi hành án; thông báo quyền yêu cầu thi hành án; thời hiệu yêu cầu thi hành án; quyền thỏa thuận, tự nguyện hoặc cưỡng chế thi hành án thường lệ; quản lý người chấp hành án hình sự thường lệ.
+- **Án phí và hình thức bản án:** án phí; chi phí tố tụng hình sự thường lệ; hình thức lập, công bố hoặc tuyên bản án.
+- **Tố tụng chung:** quyền và nghĩa vụ tố tụng chung không gắn với tranh chấp; thẩm quyền của Tòa án; sự có mặt/vắng mặt của đương sự; thủ tục thụ lý, hòa giải, chứng minh và đình chỉ thông thường.
+
+**Ngoại lệ hẹp:** Chỉ xét căn cứ thuộc những nhóm trên nếu tính hợp pháp của **chính thủ tục đó** được Facts/Issues đặt thành vấn đề cần giải quyết và quy định ấy có ảnh hưởng trực tiếp đến kết quả. Riêng án phí và chi phí tố tụng hình sự thường lệ không thuộc mục tiêu truy hồi. Không loại nhầm quy định về **thẩm quyền ban hành quyết định hành chính** (khác với thẩm quyền Tòa án), **thời hiệu khởi kiện** (khác với thời hiệu thi hành án), nghĩa vụ trả nợ/lãi/bồi thường hoặc xử lý vật chứng là vấn đề nội dung thực sự phải giải quyết.
 
 ## 3. Xác định pháp luật áp dụng theo thời gian
 
@@ -60,7 +71,7 @@ Nếu đã biết thời điểm Tòa án giải quyết vụ việc cần đán
 - **Dân sự, thương mại và giao dịch:** Xem thời điểm xác lập, thực hiện, hoàn thành, sửa đổi giao dịch và vi phạm; đọc quy định chuyển tiếp để xác định luật điều chỉnh quan hệ đã hình thành trước khi luật mới có hiệu lực. Luật điều chỉnh hiệu lực hợp đồng, nghĩa vụ phát sinh và thời hiệu có thể không trùng nhau.
 - **Hành chính:** Để kiểm tra tính hợp pháp của một quyết định hoặc hành vi, tìm căn cứ điều chỉnh thẩm quyền, thủ tục và nội dung tại thời điểm thực hiện hành vi hoặc ban hành quyết định đó; kiểm tra quy định chuyển tiếp áp dụng cho hồ sơ đã nộp hoặc đang giải quyết. Nếu có nhiều quyết định (quyết định gốc, giải quyết khiếu nại, sửa đổi, thu hồi), kiểm tra riêng từng quyết định và quan hệ giữa chúng. Căn cứ tố tụng tại Tòa án được xác định riêng.
 - **Hôn nhân, gia đình và lao động:** Chú ý thời điểm xác lập quan hệ, tình trạng quan hệ đang tiếp diễn, thời điểm phát sinh quyền, nghĩa vụ, sự kiện chấm dứt quan hệ và các quy định chuyển tiếp đặc thù. Không suy ra toàn bộ luật áp dụng chỉ từ ngày đăng ký kết hôn hoặc ngày ký hợp đồng lao động.
-- **Tố tụng, thời hiệu, án phí, thi hành án:** Kiểm tra quy phạm điều chỉnh đúng thủ tục và giai đoạn (khởi kiện, thụ lý, xét xử, kháng cáo, thi hành), cùng với quy định chuyển tiếp. Không có quy tắc chung cho phép luôn chọn luật tố tụng tại ngày xét xử bất kể thời điểm thụ lý, giai đoạn và ngoại lệ chuyển tiếp. Phân biệt thời hiệu với thời hạn thực hiện thủ tục.
+- **Tố tụng và thời hiệu khi là vấn đề cần giải quyết:** Kiểm tra quy phạm điều chỉnh đúng thủ tục, giai đoạn và quy định chuyển tiếp nếu Issue đòi hỏi; không mặc định truy hồi quy định về thụ lý, xét xử, kháng cáo, thi hành hoặc án phí thường lệ. Phân biệt thời hiệu khởi kiện với thời hạn làm thủ tục và thời hiệu yêu cầu thi hành án.
 
 ### 3.3. Ví dụ minh họa (không phải danh sách căn cứ mặc định)
 
@@ -80,62 +91,62 @@ Tên nhóm văn bản sau đây chỉ là chỉ dẫn về phạm vi pháp luậ
 
 ### 4.1. Hình sự (Criminal)
 
-Bắt đầu từ pháp luật hình sự nội dung và tố tụng hình sự. Ví dụ, tìm họ văn bản Bộ luật Hình sự và Bộ luật Tố tụng hình sự, không ấn định năm hoặc số hiệu trước khi xác định thời kỳ.
+Bắt đầu từ pháp luật hình sự nội dung; chỉ tìm pháp luật tố tụng hình sự nếu chính một vấn đề tố tụng có ảnh hưởng trực tiếp đến Issue. Không ấn định năm hoặc số hiệu trước khi xác định thời kỳ.
 
 - Từ hành vi và hậu quả, tìm các tội danh có khả năng liên quan, yếu tố cấu thành, ngưỡng truy cứu, tình tiết định khung và quy định phần chung. Xét tuổi, lỗi, vai trò, giai đoạn thực hiện hành vi, tình tiết loại trừ trách nhiệm, tăng nặng, giảm nhẹ, miễn giảm và hình phạt nếu có căn cứ trong tình huống.
 - Tìm văn bản hướng dẫn xét xử, định tội, định khung, xác định giá trị tài sản, giám định hoặc xác định tình tiết khi cần. Nếu tội danh phụ thuộc vào quy tắc quản lý chuyên ngành (như giao thông, tài chính, đất đai), tìm chính quy tắc đó ở thời kỳ phù hợp.
-- Tìm căn cứ tố tụng về thẩm quyền, chứng cứ, người tham gia tố tụng, vật chứng, biện pháp tố tụng, xét xử và phạm vi xem xét theo đúng giai đoạn.
-- Có thiệt hại, yêu cầu bồi thường, trả tài sản hoặc quyền lợi người thứ ba: mở rộng sang pháp luật dân sự và chuyên ngành liên quan. Kiểm tra án phí, xử lý tài sản, thi hành án tương ứng. Không mặc định mọi vụ án hình sự đều có yêu cầu dân sự.
+- Chỉ tìm căn cứ về chứng cứ, vật chứng, biện pháp tố tụng và phạm vi xem xét khi chúng là vấn đề pháp lý thực sự ảnh hưởng đến kết quả; bỏ qua thẩm quyền Tòa án, sự có mặt/vắng mặt và thủ tục phiên tòa thường lệ.
+- Có thiệt hại, yêu cầu bồi thường, trả tài sản hoặc quyền lợi người thứ ba: mở rộng sang pháp luật dân sự và chuyên ngành liên quan. Kiểm tra xử lý tài sản nếu đó là vấn đề cần giải quyết; bỏ qua án phí và thủ tục thi hành án thường lệ. Không mặc định mọi vụ án hình sự đều có yêu cầu dân sự.
 
 ### 4.2. Dân sự (Civil)
 
-Tìm pháp luật nội dung dân sự và tố tụng dân sự. Xác định quan hệ cụ thể trước khi mở rộng sang văn bản chuyên ngành.
+Tìm pháp luật nội dung dân sự; chỉ xét tố tụng dân sự khi thực sự cần để giải quyết Issue. Xác định quan hệ cụ thể trước khi mở rộng sang văn bản chuyên ngành.
 
 - Giao dịch, hợp đồng, nghĩa vụ: tìm quy định về chủ thể, đại diện, giao kết, hình thức, hiệu lực/vô hiệu, thực hiện, vi phạm, chấm dứt, hoàn trả và bảo đảm nghĩa vụ. Xác định lãi, bồi thường hoặc phạt nếu có căn cứ.
 - Quyền tài sản, thừa kế, bồi thường ngoài hợp đồng: tìm điều kiện xác lập quyền, nguồn gốc tài sản, chủ thể có quyền, thời điểm phát sinh quyền, cách xác định thiệt hại và căn cứ bảo vệ quyền. Với nhà, đất, tài sản đăng ký hoặc giao dịch tín dụng, tìm quy định chuyên ngành tương ứng.
-- Kiểm tra thẩm quyền, điều kiện khởi kiện, thời hiệu, chứng minh, hòa giải, định giá, yêu cầu hủy quyết định cá biệt nếu liên quan, và thủ tục giải quyết thích hợp. Tìm căn cứ hậu quả, lãi chậm trả, án phí và thi hành nghĩa vụ nếu cần.
+- Kiểm tra thời hiệu khởi kiện, định giá, yêu cầu hủy quyết định cá biệt hoặc điều kiện tố tụng khi chúng thực sự quyết định Issue; không đưa thẩm quyền Tòa án, thụ lý, hòa giải, chứng minh, sự có mặt/vắng mặt hoặc đình chỉ thường lệ vào kết quả. Tìm căn cứ hậu quả, lãi chậm trả thuộc nghĩa vụ đang tranh chấp, không tìm án phí hoặc thủ tục thi hành án thường lệ.
 
 ### 4.3. Hôn nhân và gia đình (Marriage & Family)
 
-Tìm pháp luật hôn nhân và gia đình cùng pháp luật tố tụng dân sự; phân biệt tranh chấp với yêu cầu công nhận hoặc giải quyết việc dân sự.
+Tìm pháp luật hôn nhân và gia đình; chỉ xét tố tụng dân sự khi trực tiếp cần cho Issue. Phân biệt tranh chấp với yêu cầu công nhận hoặc giải quyết việc dân sự.
 
 - Xác định quan hệ hôn nhân, thời điểm kết hôn/chung sống, đăng ký hoặc công nhận hôn nhân, điều kiện kết hôn, căn cứ chấm dứt và hậu quả pháp lý.
 - Có con: tìm quy định về xác định quan hệ cha mẹ con, quyền và nghĩa vụ chăm sóc, nuôi dưỡng, cấp dưỡng, thăm nom, thay đổi người nuôi con hoặc các vấn đề tương ứng.
 - Có tài sản, nghĩa vụ chung/riêng, quyền người thứ ba: tìm chế độ tài sản, nguyên tắc phân chia, nghĩa vụ và quy định về tài sản cụ thể trong pháp luật dân sự, đất đai, nhà ở, tín dụng hoặc lĩnh vực liên quan. Với yếu tố nước ngoài, kiểm tra pháp luật áp dụng và thẩm quyền.
-- Tìm quy định tố tụng, án phí, thi hành nghĩa vụ phù hợp. Chú ý đặc biệt quy định chuyển tiếp đối với quan hệ hôn nhân hình thành trong quá khứ.
+- Chỉ tìm quy định tố tụng khi trực tiếp quyết định Issue; không tìm án phí hay thủ tục thi hành nghĩa vụ thường lệ. Chú ý đặc biệt quy định chuyển tiếp đối với quan hệ hôn nhân hình thành trong quá khứ.
 
 ### 4.4. Kinh doanh, thương mại (Commercial)
 
-Tìm pháp luật điều chỉnh hoạt động kinh doanh, thương mại cụ thể, pháp luật dân sự trong phạm vi áp dụng bổ sung và pháp luật tố tụng dân sự. Không mặc định mọi tranh chấp giữa doanh nghiệp đều chỉ áp dụng luật thương mại.
+Tìm pháp luật điều chỉnh hoạt động kinh doanh, thương mại cụ thể, pháp luật dân sự trong phạm vi áp dụng bổ sung và pháp luật tố tụng dân sự nếu trực tiếp cần cho Issue. Không mặc định mọi tranh chấp giữa doanh nghiệp đều chỉ áp dụng luật thương mại.
 
 - Xác định loại giao dịch, chủ thể, mục đích, thỏa thuận, nghĩa vụ, vi phạm, thời hiệu, chế tài, miễn trách nhiệm, bồi thường và lãi. Tìm quy tắc riêng của loại giao dịch.
 - Nếu có tín dụng, bảo đảm, bảo hiểm, vận tải, xây dựng, đầu tư, doanh nghiệp, sở hữu trí tuệ hoặc lĩnh vực đặc thù, tìm văn bản điều chỉnh trực tiếp hoạt động đó và quy định chi tiết. Không lấy giới hạn lãi của khoản vay dân sự áp dụng máy móc cho hợp đồng tín dụng.
-- Kiểm tra thỏa thuận trọng tài, thẩm quyền, điều kiện giải quyết tại Tòa án, yếu tố nước ngoài và điều ước quốc tế khi có liên hệ. Tìm căn cứ án phí, xử lý tài sản và thi hành nghĩa vụ tương ứng.
+- Kiểm tra thỏa thuận trọng tài, điều kiện giải quyết tranh chấp, yếu tố nước ngoài và điều ước quốc tế khi trực tiếp liên quan; không thêm thẩm quyền Tòa án thường lệ. Tìm căn cứ xử lý tài sản khi đó là nội dung tranh chấp; không tìm án phí hoặc thủ tục thi hành nghĩa vụ thường lệ.
 
 ### 4.5. Hành chính (Administrative)
 
-Tìm pháp luật tố tụng hành chính (ví dụ họ văn bản Luật Tố tụng hành chính) và đồng thời pháp luật nội dung điều chỉnh quyết định hoặc hành vi bị kiện. Không dừng ở luật tố tụng hành chính.
+Tìm pháp luật nội dung điều chỉnh quyết định hoặc hành vi bị kiện; chỉ xét pháp luật tố tụng hành chính khi trực tiếp cần cho Issue. Không chỉ dừng ở luật tố tụng hành chính nếu đó là vấn đề được đặt ra.
 
 - Xác định đối tượng bị kiện, cơ quan/người thực hiện, yêu cầu của người khởi kiện, quyết định liên quan và mốc thời gian. Phân biệt khiếu nại hành chính với khởi kiện tại Tòa án.
 - Truy hồi theo ba hướng: **thẩm quyền ban hành/thực hiện; trình tự, thủ tục và thời hạn; căn cứ nội dung và điều kiện pháp lý của quyết định/hành vi.** Các hướng này có thể nằm ở nhiều văn bản khác nhau.
 - Từ lĩnh vực quản lý cụ thể, tìm luật, văn bản quy định chi tiết và văn bản địa phương đúng địa bàn, đúng thẩm quyền và thời kỳ. Ví dụ, vụ kiện thu hồi đất cần kiểm tra quy định về thu hồi, bồi thường, hỗ trợ, tái định cư tương ứng; vụ kiện xử phạt cần kiểm tra cả quy định chung về xử lý vi phạm và quy định xử phạt trong lĩnh vực cụ thể.
-- Tìm căn cứ tố tụng về đối tượng khởi kiện, thẩm quyền Tòa án, thời hiệu, đối thoại, chứng cứ, quyền hạn khi giải quyết, án phí và thi hành án hành chính. Nếu có yêu cầu bồi thường, kiểm tra chế độ trách nhiệm bồi thường phù hợp. Phân biệt thi hành nghĩa vụ hành chính với thi hành phần nghĩa vụ tài sản.
+- Chỉ tìm căn cứ tố tụng về đối tượng khởi kiện, thời hiệu hoặc chứng cứ khi trực tiếp quyết định Issue; không tìm thẩm quyền Tòa án, đối thoại, thụ lý, án phí hoặc thi hành án thường lệ. Nếu có yêu cầu bồi thường, kiểm tra chế độ trách nhiệm bồi thường phù hợp. Phân biệt thi hành nghĩa vụ hành chính với thi hành phần nghĩa vụ tài sản.
 
 ### 4.6. Lao động (Labor)
 
-Tìm pháp luật lao động, pháp luật tố tụng dân sự và các quy định chuyên ngành về việc làm, bảo hiểm, an toàn lao động khi có liên quan.
+Tìm pháp luật lao động và các quy định chuyên ngành về việc làm, bảo hiểm, an toàn lao động khi có liên quan; chỉ xét pháp luật tố tụng dân sự khi trực tiếp cần cho Issue.
 
 - Xác định quan hệ lao động thực tế, loại hợp đồng, điều kiện làm việc, tiền lương, quyền và nghĩa vụ, sửa đổi và hiệu lực hợp đồng.
 - Có chấm dứt hợp đồng, kỷ luật, sa thải: tìm căn cứ, trình tự, thời hiệu xử lý, báo trước, trợ cấp, bồi thường, nhận lại làm việc và nghĩa vụ phát sinh.
 - Có tiền lương, thời giờ, tai nạn lao động hoặc bảo hiểm: tìm quy định về quyền lợi, mức và điều kiện hưởng, đóng bảo hiểm, trách nhiệm của các bên; kiểm tra địa bàn và giai đoạn nếu quy định thay đổi theo thời gian.
-- Tìm điều kiện giải quyết tranh chấp, hòa giải và ngoại lệ, trọng tài nếu có, thời hiệu, tố tụng, án phí và miễn giảm. Phân biệt tranh chấp lao động với khiếu kiện hành chính hoặc tranh chấp dân sự khác dựa trên bản chất yêu cầu.
+- Tìm điều kiện giải quyết tranh chấp, ngoại lệ hòa giải, trọng tài hoặc thời hiệu khi trực tiếp quyết định Issue; không tìm thủ tục hòa giải, tố tụng, án phí hoặc miễn giảm án phí thường lệ. Phân biệt tranh chấp lao động với khiếu kiện hành chính hoặc tranh chấp dân sự khác dựa trên bản chất yêu cầu.
 
 ### 4.7. Phục hồi, phá sản (Bankruptcy)
 
 Tìm pháp luật chuyên biệt điều chỉnh thủ tục phục hồi/phá sản ở thời kỳ phù hợp, không áp dụng máy móc thủ tục dân sự thông thường.
 
 - Xác định điều kiện mất khả năng thanh toán, chủ thể nộp đơn, thẩm quyền, thủ tục, các giai đoạn phục hồi/phá sản, quản lý tài sản, hội nghị chủ nợ và quyền quyết định của Tòa án.
-- Tìm quy định về nghĩa vụ, chủ nợ, tài sản bảo đảm, giao dịch vô hiệu, bảo toàn và phân chia tài sản, quyền người lao động, chi phí, lệ phí và thi hành nếu liên quan. Mở rộng sang pháp luật doanh nghiệp, hợp tác xã, dân sự, tín dụng, lao động khi cần.
+- Tìm quy định về nghĩa vụ, chủ nợ, tài sản bảo đảm, giao dịch vô hiệu, bảo toàn và phân chia tài sản, quyền người lao động khi liên quan; không thêm án phí hoặc thủ tục thi hành thường lệ. Mở rộng sang pháp luật doanh nghiệp, hợp tác xã, dân sự, tín dụng, lao động khi cần.
 - Phân biệt việc đòi nợ với thủ tục phá sản; phân biệt mất khả năng thanh toán với việc đã bị tuyên bố phá sản; kiểm tra chế độ đặc thù và chuyển tiếp.
 
 ### 4.8. Kinh tế (Economic), hỗn hợp hoặc chưa rõ loại
@@ -174,12 +185,12 @@ Văn bản hợp nhất giúp đọc nội dung đã được sửa đổi, như
 
 Tìm rộng ở giai đoạn ứng viên, chọn lọc ở giai đoạn kết quả. Ưu tiên kiểm tra căn cứ trực tiếp trước, sau đó mở rộng sang căn cứ bổ trợ có liên hệ cụ thể, căn cứ chuyển tiếp và những nhánh hợp lý còn chưa rõ. Không giới hạn tùy tiện số lượng văn bản khi còn vấn đề chưa được bao phủ.
 
-Một căn cứ được giữ lại nếu có thể chỉ ra vai trò pháp lý cụ thể của nó (chẳng hạn xác định quyền, điều kiện, trách nhiệm, ngoại lệ, thủ tục, hậu quả hoặc phiên bản áp dụng). Nếu thiếu dữ kiện để lựa chọn giữa hai căn cứ thực sự khả dĩ, có thể giữ cả hai dưới điều kiện phù hợp; không dùng sự thiếu dữ kiện để biện minh cho việc liệt kê hàng loạt luật không liên quan.
+Một căn cứ được giữ lại nếu có thể chỉ ra vai trò pháp lý **trực tiếp đối với việc giải quyết Issue** (chẳng hạn xác định quyền, điều kiện, trách nhiệm, ngoại lệ, hậu quả hoặc phiên bản áp dụng), không chỉ vì điều luật thường được viện dẫn trong bản án. Nếu thiếu dữ kiện để lựa chọn giữa hai căn cứ thực sự khả dĩ, có thể giữ cả hai dưới điều kiện phù hợp; không dùng sự thiếu dữ kiện để biện minh cho việc liệt kê hàng loạt luật không liên quan.
 
 Trước khi kết thúc, tự rà soát:
 
 - Mỗi Issue và yêu cầu có liên quan đã có căn cứ nội dung chưa? Có bỏ sót quy định chuyên ngành, phần chung, ngoại lệ hoặc hướng dẫn quan trọng không?
-- Đã kiểm tra căn cứ tố tụng, hậu quả, án phí và thi hành đúng phạm vi vụ việc chưa?
+- Đã giữ đủ căn cứ về hậu quả pháp lý và loại căn cứ tố tụng, án phí, chi phí tố tụng hình sự, thi hành án thường lệ theo mục 2.1 chưa?
 - Đã đối chiếu các mốc thời gian và phiên bản tương ứng, kể cả luật đã hết hiệu lực và điều khoản chuyển tiếp chưa?
 - Có căn cứ nào chỉ trùng từ khóa, sai thời kỳ, sai phạm vi, trùng lặp hoặc chưa được xác minh không?
 
@@ -206,4 +217,4 @@ Tuân thủ định dạng đầu ra do môi trường quy định. Nếu đầu
 3. Với từng mốc thời gian có ý nghĩa pháp lý, gọi `check_validity` cho văn bản tương ứng. Nếu trạng thái `unknown` hoặc `partially_valid`, tiếp tục kiểm tra nội dung và quy định chuyển tiếp; không tự coi văn bản là hợp lệ cho toàn bộ giai đoạn.
 4. Khi cần xác minh sửa đổi, thay thế, bãi bỏ hoặc văn bản liên quan, gọi `check_relationship`. Dùng `target_id` để đọc hoặc kiểm tra hiệu lực của văn bản liên quan; không coi nhãn quan hệ là bằng chứng đủ về nội dung một Điều đã thay đổi.
 5. Khi quá trình tìm kiếm kéo dài, dùng `create_file` tạo ghi chú ngắn; dùng `append_file` cập nhật kết quả từng hướng và `read_file` để rà soát lại trước khi nộp. Ghi rõ văn bản, `id`, Điều, thời điểm áp dụng, căn cứ chọn hoặc loại và những điểm chưa xác minh.
-6. Rà soát độ bao phủ và loại trùng lặp, văn bản sai thời kỳ hoặc Điều chưa được kiểm chứng. Gọi `submit_rules` **một lần khi đã hoàn tất** với danh sách trích dẫn cấp Điều đúng mẫu ở trên; nếu không xác minh được căn cứ nào, nộp danh sách rỗng thay vì đoán.
+6. Rà soát độ bao phủ; loại trùng lặp, văn bản sai thời kỳ, Điều chưa được kiểm chứng và các căn cứ thường lệ ngoài phạm vi theo mục 2.1. Gọi `submit_rules` **một lần khi đã hoàn tất** với danh sách trích dẫn cấp Điều đúng mẫu ở trên; nếu không xác minh được căn cứ nào, nộp danh sách rỗng thay vì đoán.

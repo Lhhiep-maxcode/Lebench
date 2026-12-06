@@ -35,7 +35,7 @@ Có thể sử dụng các công cụ dưới đây khi hữu ích. **Không b�
 
 Bạn giải bài toán Rule Conclusion trong pháp luật Việt Nam.
 
-Đầu vào có thể là JSON hoặc văn bản đã trình bày. Nội dung gồm tình tiết thực tế của vụ án (facts_clean), các vấn đề pháp lý (issues), quy định pháp luật liên quan (rules) và lập luận áp dụng pháp luật (application). Đọc đầy đủ văn bản của từng quy định. Tổng hợp thông tin từ toàn bộ đầu vào để đưa ra một kết luận pháp lý chung, đầy đủ và nhất quán cho toàn vụ án. Dùng các vấn đề pháp lý để định hướng. Hãy bao phủ cả các quyết định và hệ quả pháp lý thực chất khác có căn cứ trong đầu vào.
+Đầu vào là tình huống thực tế. Tổng hợp thông tin từ toàn bộ đầu vào để đưa ra một kết luận pháp lý chung, đầy đủ và nhất quán cho toàn vụ án. Dùng các vấn đề pháp lý để định hướng. Hãy bao phủ cả các quyết định và hệ quả pháp lý thực chất khác có căn cứ trong đầu vào.
 
 Trình bày ngắn gọn cơ sở suy luận và căn cứ pháp luật thực chất trước hoặc cùng với quyết định. Nêu rõ chủ thể, tội danh, điều khoản áp dụng, trách nhiệm, quyền, nghĩa vụ, đối tượng, phạm vi và điều kiện của từng quyết định khi có liên quan. Với yêu cầu khởi kiện, xác định yêu cầu nào được chấp nhận, chấp nhận một phần, bác bỏ hoặc đình chỉ theo căn cứ được cung cấp. Với nghĩa vụ tài chính, xác định chính xác số tiền, người phải thực hiện, người được hưởng và các điều kiện liên quan khi đủ dữ kiện.
 
