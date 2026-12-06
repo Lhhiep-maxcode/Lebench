@@ -253,3 +253,34 @@ for a criterion because of a reference problem, that sample is marked
 The CLI exits nonzero if any selected sample lacks a score. This follows the
 criterion scoring and aggregate definition in
 [LegalConclusion](https://github.com/nhatminz/LegalConclusion).
+
+### Rejudge saved conclusions
+
+If the judge produced invalid JSON, rerun only those `judge_error` cases from
+their saved conclusions. This calls only the judge model; it does not load the
+legal corpus, call the embedding server, or rerun the conclusion agent.
+Provide the **same complete task file** used for the original run, because
+the rubric is read from that file. Use a new output folder to preserve the
+original results:
+
+```bash
+python3 -u -m legal_reasoning_harness rejudge-conclusion \
+  --tasks input/rule_conclusion.jsonl \
+  --results output/rule_conclusion_run/rule_conclusion_results.jsonl \
+  --output-folder output/rule_conclusion_rejudged \
+  --judge-base-url http://127.0.0.1:8002/v1 \
+  --judge-model YOUR_JUDGE_MODEL \
+  --judge-max-tokens 8192 --workers 4 --progress
+```
+
+Previously scored rows are copied unchanged. The new folder receives
+`rule_conclusion_results.jsonl` and `rule_conclusion_summary.jsonl` for all
+saved samples. If the original `rule_conclusion_conversations.jsonl` exists
+beside `--results`, it is copied unchanged too; use `--conversation-source`
+to specify another path. The summary's `rejudge` field counts attempted,
+recovered, and still unscored cases. Invalid judge text from this run is saved
+under `judge_response` for diagnosis. Use `--rejudge-all` to score every saved
+nonempty conclusion again, for example when changing judge models; this may
+change scores that were already valid. The command exits nonzero if any sample
+still lacks a score. If your judge endpoint supports JSON mode, you may pass
+`--judge-extra-body '{"response_format":{"type":"json_object"}}'`.

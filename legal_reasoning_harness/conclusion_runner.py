@@ -134,6 +134,15 @@ def score_components(scores):
             'sample_score_10': None if score is None else score * 10}
 
 
+class JudgeFailure(RuntimeError):
+    """A judge failure with the last raw answer retained for diagnosis."""
+
+    def __init__(self, message, *, raw_response, attempts):
+        super().__init__(message)
+        self.raw_response = raw_response
+        self.attempts = attempts
+
+
 def _judge(answer, row, client, judge_prompt, retries):
     payload = {'input': row['input'], 'expected_answer': row['expected_answer'],
                'rubrics': row['rubrics'], 'model_answer': answer}
@@ -141,15 +150,26 @@ def _judge(answer, row, client, judge_prompt, retries):
         {'role': 'system', 'content': judge_prompt + '\n\nReturn exactly {"criterion_scores":[{"criterion_id":"C1","score":0,"explanation":"...","reference_problem":null}]}, with one item per rubric criterion in order.', 'reasoning_content': ''},
         {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False), 'reasoning_content': ''},
     ]
-    last_error = None
+    last_error, last_content, feedback = None, None, None
     for attempt in range(retries + 1):
         try:
-            raw = client.complete(messages, tools=[])
+            attempt_messages = messages if feedback is None else messages + [
+                {'role': 'user', 'content': feedback, 'reasoning_content': ''}]
+            raw = client.complete(attempt_messages, tools=[])
             content = _assistant_message(raw)['content']
+            last_content = content
             return parse_judge_response(content, row['rubrics']['criteria']), content, attempt + 1
         except Exception as exc:
             last_error = exc
-    raise RuntimeError(f'Judge failed after {retries + 1} attempt(s): {type(last_error).__name__}: {last_error}') from last_error
+            if isinstance(exc, ValueError):
+                feedback = (f'Your previous answer failed format validation: {exc}. '
+                            'Return one complete JSON object containing only criterion_scores; '
+                            'score every rubric criterion in order, with the required fields.')
+    detail = f'{type(last_error).__name__}: {last_error}'
+    if client.api_key and client.api_key != 'dummy':
+        detail = detail.replace(client.api_key, '<redacted>')
+    raise JudgeFailure(f'Judge failed after {retries + 1} attempt(s): {detail}',
+                       raw_response=last_content, attempts=retries + 1) from last_error
 
 
 def run_task(row, database, agent, judge, *, skill, judge_prompt, max_steps=24,
@@ -212,6 +232,9 @@ def run_task(row, database, agent, judge, *, skill, judge_prompt, max_steps=24,
         except Exception as exc:
             result['status'] = 'judge_error'
             error = f'{type(exc).__name__}: {exc}'
+            if isinstance(exc, JudgeFailure):
+                result['judge_response'] = exc.raw_response
+                result['judge_attempts'] = exc.attempts
     if error:
         for key in (getattr(agent, 'api_key', ''), getattr(judge, 'api_key', '')):
             if key and key != 'dummy':

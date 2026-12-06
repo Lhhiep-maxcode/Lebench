@@ -90,6 +90,28 @@ def main(argv=None):
                             default=ROOT / 'prompt' / 'judge_conclusion_prompt.txt')
     conclusion.add_argument('--progress', action='store_true')
     conclusion.add_argument('--verbosity', type=int, choices=(0, 1), default=0)
+    rejudge = commands.add_parser('rejudge-conclusion',
+                                  help='Judge saved conclusions again without running the agent or loading the corpus')
+    rejudge.add_argument('--tasks', type=Path, default=ROOT / 'input' / 'rule_conclusion.jsonl')
+    rejudge.add_argument('--results', type=Path, required=True,
+                         help='Existing rule_conclusion_results.jsonl')
+    rejudge.add_argument('--output-folder', type=Path, required=True,
+                         help='New folder for rejudged results and summary')
+    rejudge.add_argument('--judge-base-url', required=True)
+    rejudge.add_argument('--judge-model', required=True)
+    rejudge.add_argument('--judge-api-key-env', default='JUDGE_API_KEY')
+    rejudge.add_argument('--judge-extra-body', type=json_object)
+    rejudge.add_argument('--judge-max-tokens', type=int, default=4096)
+    rejudge.add_argument('--judge-retries', type=int, default=1)
+    rejudge.add_argument('--request-timeout', type=int, default=600)
+    rejudge.add_argument('--workers', type=int, default=1)
+    rejudge.add_argument('--judge-prompt', type=Path,
+                         default=ROOT / 'prompt' / 'judge_conclusion_prompt.txt')
+    rejudge.add_argument('--rejudge-all', action='store_true',
+                         help='Rejudge all nonempty conclusions, including previously scored ones')
+    rejudge.add_argument('--conversation-source', type=Path,
+                         help='Existing agent conversations to copy (default: sibling of --results)')
+    rejudge.add_argument('--progress', action='store_true')
     args = parser.parse_args(argv)
 
     if args.command in ('rescore-recall', 'rescore-results'):
@@ -102,6 +124,27 @@ def main(argv=None):
         print(f'Rescored {summary["tasks"]} samples; compact results and summary saved in {folder}')
         print(json.dumps(summary, ensure_ascii=False))
         return 0
+
+    if args.command == 'rejudge-conclusion':
+        from .rejudge_conclusion import rejudge_results
+
+        try:
+            summary = rejudge_results(
+                args.tasks, args.results, args.output_folder,
+                judge_base_url=args.judge_base_url, judge_model=args.judge_model,
+                judge_api_key=os.getenv(args.judge_api_key_env, 'dummy'),
+                judge_extra_body=args.judge_extra_body,
+                judge_max_tokens=args.judge_max_tokens,
+                judge_retries=args.judge_retries,
+                request_timeout=args.request_timeout, workers=args.workers,
+                judge_prompt_path=args.judge_prompt,
+                rejudge_all=args.rejudge_all,
+                conversation_source=args.conversation_source,
+                show_progress=args.progress)
+        except (FileNotFoundError, ValueError) as exc:
+            parser.error(str(exc))
+        print('Conclusion summary:', json.dumps(summary, ensure_ascii=False), flush=True)
+        return 0 if summary['complete_score'] else 1
 
     if args.command == 'run-conclusion':
         if not 1 <= args.workers <= 64 or not 1 <= args.search_threads <= 8:
