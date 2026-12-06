@@ -218,39 +218,57 @@ def _failure(tool, reason):
 
 
 def verify_label(entry, citation, index, sample_id, session, search_cache, get_cache,
-                 workspace_root, number_index):
+                 workspace_root, number_index, search_ks=(1, 5, 10)):
     docs = entry.get('location', {}).get('docs', {})
     title, number = docs.get('title'), docs.get('number')
     rule_id, resolution_error, candidate_ids = number_index.resolve(number, title)
     failures = []
-    search = {'input': {'query': title, 'top_k': 1},
+    max_k = max(search_ks)
+    search = {'input': {'query': title, 'top_k': max_k},
               'ground_truth': {'title': title, 'number': number},
-              'output': {'title': None, 'document_id': None, 'number': None},
-              'match_basis': 'corpus_document_number', 'success': 0}
+              'output': {'title': None, 'document_id': None, 'number': None,
+                         'hits': []},
+              'match_basis': 'corpus_document_number', 'success': 0,
+              'success_at': {str(k): 0 for k in search_ks},
+              'first_match_rank': None}
     if not isinstance(title, str) or not title.strip():
         failures.append(_failure('search', 'missing_expected_title'))
     else:
-        if title not in search_cache:
+        cache_key = (title, max_k)
+        if cache_key not in search_cache:
             try:
-                search_cache[title] = session.dispatch('search_legal_rules',
-                                                       {'query': title, 'top_k': 1})['results']
+                search_cache[cache_key] = session.dispatch('search_legal_rules',
+                                                           {'query': title, 'top_k': max_k})['results']
             except Exception as exc:
                 raise InfrastructureError(f'{sample_id}[{index}] search_legal_rules: {exc}') from exc
-        hits = search_cache[title]
+        hits = search_cache[cache_key]
         if not isinstance(hits, list) or any(not isinstance(hit, dict) for hit in hits):
             raise InfrastructureError(f'{sample_id}[{index}] search_legal_rules returned malformed results')
-        hit = hits[0] if hits else {}
-        if hits and hit.get('id') is None:
-            raise InfrastructureError(f'{sample_id}[{index}] search_legal_rules returned a hit without an ID')
-        returned_number = number_index.returned_number(hit['id']) if hits and hit.get('id') is not None else None
-        search['output'] = {'title': hit.get('title'), 'document_id': hit.get('id'),
-                            'number': returned_number}
-        search['success'] = int(number_key(number) is not None and
-                                returned_number == number_key(number))
+        if len(hits) > max_k:
+            raise InfrastructureError(f'{sample_id}[{index}] search_legal_rules returned too many hits')
+        expected_number = number_key(number)
+        ranked_hits = []
+        for rank, hit in enumerate(hits, 1):
+            if hit.get('id') is None:
+                raise InfrastructureError(f'{sample_id}[{index}] search_legal_rules returned a hit without an ID')
+            returned_number = number_index.returned_number(hit['id'])
+            matched = int(expected_number is not None and returned_number == expected_number)
+            ranked_hits.append({'rank': rank, 'title': hit.get('title'),
+                                'document_id': hit['id'], 'number': returned_number,
+                                'matches_gold': matched})
+            if matched and search['first_match_rank'] is None:
+                search['first_match_rank'] = rank
+        top = ranked_hits[0] if ranked_hits else {}
+        search['output'] = {'title': top.get('title'), 'document_id': top.get('document_id'),
+                            'number': top.get('number'), 'hits': ranked_hits}
+        search['success_at'] = {str(k): int(search['first_match_rank'] is not None and
+                                            search['first_match_rank'] <= k) for k in search_ks}
+        search['success'] = search['success_at']['1']
         if not search['success']:
             reason = ('no_result' if not hits else
-                      'missing_ground_truth_document_number' if number_key(number) is None else
-                      'returned_document_number_missing' if returned_number is None else
+                      'missing_ground_truth_document_number' if expected_number is None else
+                      'gold_below_rank_1' if search['first_match_rank'] is not None else
+                      'returned_document_number_missing' if top.get('number') is None else
                       'document_number_mismatch')
             failures.append(_failure('search', reason))
 
@@ -324,13 +342,16 @@ def verify_label(entry, citation, index, sample_id, session, search_cache, get_c
               'success': int(score['scored'] and all(score[k] == 1.0 for k in ('precision', 'recall', 'f1')))}
     if not submit['success'] and not any(f['tool'] == 'submit' for f in failures):
         failures.append(_failure('submit', 'unscorable_citation' if not score['scored'] else 'score_below_one'))
-    feasible = search['success'] * get['success'] * submit['success']
+    feasible_at = {str(k): search['success_at'][str(k)] * get['success'] * submit['success']
+                   for k in search_ks}
+    feasible = feasible_at['1']
     return {'index': index, 'citation': citation, 'ground_truth_status': entry.get('status'),
             'search': search, 'get': get,
-            'submit': submit, 'feasible': feasible, 'failure_reasons': failures}
+            'submit': submit, 'feasible': feasible, 'feasible_at': feasible_at,
+            'failure_reasons': failures}
 
 
-def summarize(results):
+def summarize(results, search_ks=(1, 5, 10)):
     counts = Counter()
     reasons = {'search': Counter(), 'get': Counter(), 'submit': Counter()}
     feasible, infeasible = [], []
@@ -342,6 +363,9 @@ def summarize(results):
                    'citation': label['citation']}
             (feasible if label['feasible'] else infeasible).append(ref)
             counts['feasible'] += label['feasible']
+            for k in search_ks:
+                counts[f'search_success_at_{k}'] += label['search']['success_at'][str(k)]
+                counts[f'feasible_at_{k}'] += label['feasible_at'][str(k)]
             for tool in ('search', 'get', 'submit'):
                 success = label[tool]['success']
                 counts[f'{tool}_success'] += success
@@ -349,17 +373,23 @@ def summarize(results):
             for failure in label['failure_reasons']:
                 reasons[failure['tool']][failure['reason']] += 1
     total = counts['labels']
-    return {'LDR@1': counts['search_success'] / total if total else None,
+    rates = {f'LDR@{k}': counts[f'search_success_at_{k}'] / total if total else None
+             for k in search_ks}
+    rates.update({f'HSR@{k}': counts[f'feasible_at_{k}'] / total if total else None
+                  for k in search_ks})
+    return {**rates, 'search_ks': list(search_ks),
             'RAR': counts['get_success'] / total if total else None,
             'SCR': counts['submit_success'] / total if total else None,
-            'HSR@1': counts['feasible'] / total if total else None,
             'total_samples': counts['samples'], 'total_gold_citation_occurrences': total,
             'tool_counts': {tool: {'success': counts[f'{tool}_success'],
                                    'failed': counts[f'{tool}_failure']}
                             for tool in ('search', 'get', 'submit')},
             'feasible_ground_truth_citations': feasible,
             'infeasible_ground_truth_citations': infeasible,
-            'failure_statistics': {tool: dict(sorted(values.items())) for tool, values in reasons.items()}}
+            'failure_statistics': {tool: dict(sorted(values.items())) for tool, values in reasons.items()},
+            'search_counts_at': {str(k): {'success': counts[f'search_success_at_{k}'],
+                                           'failed': total - counts[f'search_success_at_{k}']}
+                                 for k in search_ks}}
 
 
 def write_failed_labels(results, path):
@@ -373,10 +403,13 @@ def write_failed_labels(results, path):
             for label in result['citations']:
                 if label['feasible']:
                     continue
+                feasible_at = label.get('feasible_at', {'1': label['feasible']})
                 record = {'sample_id': result['sample_id'], 'index': label['index'],
                           'citation': label['citation'],
                           'search': label['search'], 'get': label['get'],
                           'submit': label['submit'],
+                          'feasible_at': feasible_at,
+                          'failed_at': [int(k) for k, ok in feasible_at.items() if not ok],
                           'failure_reasons': label['failure_reasons']}
                 stream.write(json.dumps(record, ensure_ascii=False) + '\n')
                 count += 1
@@ -385,7 +418,11 @@ def write_failed_labels(results, path):
 
 
 def run(dataset, output_dir, database, *, resume=False, progress=False, config=None,
-        number_index=None):
+        number_index=None, search_ks=(1, 5, 10)):
+    search_ks = tuple(search_ks)
+    if (not search_ks or any(type(k) is not int or not 1 <= k <= 20 for k in search_ks)
+            or 1 not in search_ks or sorted(set(search_ks)) != list(search_ks)):
+        raise ValueError('search_ks must be unique increasing integers in 1..20 and include 1')
     dataset, output_dir = Path(dataset), Path(output_dir)
     tasks = _tasks(dataset)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -397,6 +434,7 @@ def run(dataset, output_dir, database, *, resume=False, progress=False, config=N
                 'verifier_sha256': _sha256(__file__),
                 'tool_dispatch_sha256': _sha256(ToolSession.dispatch.__code__.co_filename),
                 'scorer_sha256': _sha256(score_submission.__code__.co_filename),
+                'search_ks': list(search_ks),
                 'config': config or {}}
     if results_path.exists() and not resume:
         raise ValueError(f'{results_path} exists; use --resume or a new output directory')
@@ -426,7 +464,7 @@ def run(dataset, output_dir, database, *, resume=False, progress=False, config=N
             sample_id = str(task['id'])
             labels = [verify_label(entry, citation, index, sample_id, session,
                                    search_cache, get_cache, output_dir / 'tool_workspaces',
-                                   number_index)
+                                   number_index, search_ks)
                       for index, (entry, citation) in enumerate(zip(task['document'], task['expected_answer']))]
             result = {'sample_id': sample_id, 'expected_answer': task['expected_answer'],
                       'citations': labels,
@@ -437,7 +475,7 @@ def run(dataset, output_dir, database, *, resume=False, progress=False, config=N
             os.fsync(stream.fileno())
             completed.append(result)
             bar.update(1)
-    summary = summarize(completed)
+    summary = summarize(completed, search_ks)
     write_failed_labels(completed, failed_path)
     temp = summary_path.with_suffix('.json.tmp')
     with private_text_output(temp) as stream:
@@ -458,6 +496,8 @@ def main(argv=None):
     parser.add_argument('--embedding-api-key-env', default='EMBEDDING_API_KEY')
     parser.add_argument('--request-timeout', type=int, default=120)
     parser.add_argument('--search-threads', type=int, default=1)
+    parser.add_argument('--search-ks', type=int, nargs='+', default=[1, 5, 10],
+                        help='Search cutoffs to report (default: 1 5 10; max 20; include 1)')
     parser.add_argument('--resume', action='store_true')
     parser.add_argument('--progress', action='store_true')
     args = parser.parse_args(argv)
@@ -468,6 +508,9 @@ def main(argv=None):
         return 0
     if not args.embedding_base_url:
         parser.error('--embedding-base-url is required unless --from-results is used')
+    if (1 not in args.search_ks or sorted(set(args.search_ks)) != args.search_ks
+            or any(not 1 <= k <= 20 for k in args.search_ks)):
+        parser.error('--search-ks must be unique increasing integers in 1..20 and include 1')
     if args.request_timeout < 1 or not 1 <= args.search_threads <= 8:
         parser.error('request-timeout must be positive and search-threads must be 1..8')
     for name in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
@@ -492,13 +535,15 @@ def main(argv=None):
     try:
         with HFDocumentDatabase(corpus_dir, embedder) as database:
             summary = run(args.dataset, args.output_dir, database,
-                          resume=args.resume, progress=args.progress, config=config)
+                          resume=args.resume, progress=args.progress, config=config,
+                          search_ks=args.search_ks)
     except InfrastructureError as exc:
         print(f'INFRASTRUCTURE ERROR: {exc}\nCompleted samples remain checkpointed. Retry with --resume.',
               file=sys.stderr)
         return 2
-    print(json.dumps({key: summary[key] for key in ('total_samples', 'total_gold_citation_occurrences',
-                                                   'LDR@1', 'RAR', 'SCR', 'HSR@1')}, ensure_ascii=False))
+    fields = ['total_samples', 'total_gold_citation_occurrences', 'RAR', 'SCR']
+    fields += [f'{metric}@{k}' for metric in ('LDR', 'HSR') for k in args.search_ks]
+    print(json.dumps({key: summary[key] for key in fields}, ensure_ascii=False))
     return 0
 
 

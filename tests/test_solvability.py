@@ -49,6 +49,59 @@ class FakeDatabase:
 
 
 class SolvabilityTests(unittest.TestCase):
+    def test_ranked_search_metrics_use_first_gold_rank_and_one_request(self):
+        class RankedDatabase(FakeDatabase):
+            def __init__(self, gold_rank):
+                super().__init__()
+                self.gold_rank = gold_rank
+                self.requested_top_k = []
+
+            def search(self, query, top_k):
+                self.search_calls += 1
+                self.requested_top_k.append(top_k)
+                hits = [{'id': str(100 + i), 'title': f'Other {i}'}
+                        for i in range(self.gold_rank - 1)]
+                hits.append({'id': '10', 'title': 'Luật Mẫu số 10/2020/QH14'})
+                return hits[:top_k]
+
+            def _row(self, rule_id):
+                return {'id': str(rule_id),
+                        'so_ky_hieu': '10/2020/QH14' if str(rule_id) == '10'
+                        else '99/2020/QH14'}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'tasks.jsonl'
+            source.write_text(json.dumps(sample('A', ['Điều 7 Luật Mẫu 2020']),
+                                         ensure_ascii=False) + '\n', encoding='utf-8')
+            db = RankedDatabase(5)
+            summary = run(source, root / 'rank5', db, number_index=db.number_index)
+            self.assertEqual(db.requested_top_k, [10])
+            self.assertEqual((summary['LDR@1'], summary['LDR@5'], summary['LDR@10']),
+                             (0, 1, 1))
+            self.assertEqual((summary['HSR@1'], summary['HSR@5'], summary['HSR@10']),
+                             (0, 1, 1))
+            row = json.loads((root / 'rank5' / 'solvability_results.jsonl').read_text(encoding='utf-8'))
+            label = row['citations'][0]
+            self.assertEqual(label['search']['first_match_rank'], 5)
+            self.assertEqual(label['feasible_at'], {'1': 0, '5': 1, '10': 1})
+            failed = json.loads((root / 'rank5' / 'solvability_failed_labels.jsonl').read_text(encoding='utf-8'))
+            self.assertEqual(failed['failed_at'], [1])
+
+            db = RankedDatabase(10)
+            summary = run(source, root / 'rank10', db, number_index=db.number_index)
+            self.assertEqual((summary['LDR@1'], summary['LDR@5'], summary['LDR@10']),
+                             (0, 0, 1))
+            self.assertEqual((summary['HSR@1'], summary['HSR@5'], summary['HSR@10']),
+                             (0, 0, 1))
+
+            db = RankedDatabase(5)
+            summary = run(source, root / 'custom', db, number_index=db.number_index,
+                          search_ks=(1, 5))
+            self.assertEqual(db.requested_top_k, [5])
+            self.assertEqual(summary['LDR@5'], 1)
+            self.assertNotIn('LDR@10', summary)
+
     def test_number_index_uses_verified_corpus_metadata_and_flags_ambiguity(self):
         class MetadataDatabase:
             ids = ['10']
@@ -221,6 +274,17 @@ class SolvabilityTests(unittest.TestCase):
             self.assertEqual(status, 0)
             exported = root / 'export' / 'solvability_failed_labels.jsonl'
             self.assertEqual(exported.read_text(encoding='utf-8'), failed.read_text(encoding='utf-8'))
+
+            legacy = json.loads((root / 'run' / 'solvability_results.jsonl').read_text(encoding='utf-8'))
+            legacy['citations'][0].pop('feasible_at')
+            legacy['citations'][0]['search'].pop('success_at')
+            old_results = root / 'old_results.jsonl'
+            old_results.write_text(json.dumps(legacy, ensure_ascii=False) + '\n',
+                                   encoding='utf-8')
+            self.assertEqual(main(['--from-results', str(old_results),
+                                   '--output-dir', str(root / 'old_export')]), 0)
+            old_failed = json.loads((root / 'old_export' / 'solvability_failed_labels.jsonl').read_text(encoding='utf-8'))
+            self.assertEqual(old_failed['failed_at'], [1])
 
     def test_infrastructure_failure_keeps_checkpoint_and_resume_skips_completed(self):
         with tempfile.TemporaryDirectory() as tmp:

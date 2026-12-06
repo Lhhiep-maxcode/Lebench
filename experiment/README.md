@@ -17,6 +17,7 @@ python3 -u -m experiment.solvability \
   --embedding-base-url http://127.0.0.1:8001/v1 \
   --embedding-model nvidia/Nemotron-3-Embed-8B-BF16 \
   --output-dir output/solvability \
+  --search-ks 1 5 10 \
   --progress
 ```
 
@@ -34,8 +35,10 @@ Outputs in `--output-dir`:
   original citation index, all three tool checks, and failure reasons.
 - `solvability_failed_labels.jsonl`: one infeasible citation occurrence per
   line, with `sample_id`, original `index`, `citation`, full `search`, `get`,
-  and `submit` records, and `failure_reasons`. It is regenerated from the
-  completed checkpoint at the end of a run, so resume cannot duplicate labels.
+  and `submit` records, `feasible_at`, `failed_at`, and `failure_reasons`.
+  It contains labels failing **@1**; `failed_at` shows which other configured
+  cutoffs also fail. It is regenerated from the completed checkpoint at the
+  end of a run, so resume cannot duplicate labels.
 - `solvability_summary.json`: citation-level rates, tool counts, failure
   reasons, and feasible/infeasible occurrence lists.
 - `solvability_checkpoint_meta.json`: fingerprints used to validate resume.
@@ -52,9 +55,10 @@ python3 -m experiment.solvability \
 ```
 
 The offline command uses the pass/fail decisions already stored in that file;
-it does not apply newer scoring rules to old results.
+it does not apply newer scoring rules or infer @5/@10 from old @1-only results.
 
-For each citation, search uses the gold document title with `top_k=1`. A hit
+For each citation, search uses the gold document title and requests the
+largest configured `top_k` once (10 by default). A hit
 passes when its corpus `so_ky_hieu` equals gold `document[i].location.docs.number`
 after normalizing case, spacing and Vietnamese diacritics. This accepts
 different title wording for the **same numbered document** while rejecting a
@@ -81,14 +85,22 @@ With `M` gold citation occurrences:
 
 | Metric | Meaning |
 | --- | --- |
-| `LDR@1` | Fraction whose title is the top search result |
+| `LDR@K` | Fraction whose numbered gold document occurs within the first K search results |
 | `RAR` | Fraction whose gold document is retrievable and contains the required heading |
 | `SCR` | Fraction whose singleton submission has precision = recall = F1 = 1 |
-| `HSR@1` | Fraction passing all three checks |
+| `HSR@K` | Fraction passing search@K, get, and submit |
+
+The default summary reports `LDR@1`, `LDR@5`, `LDR@10`, `HSR@1`, `HSR@5`,
+and `HSR@10`. Per-citation results include the ranked hits,
+`search.first_match_rank`, `search.success_at`, and `feasible_at`. The legacy
+`search.success`, `feasible`, failure statistics, and failed-label file refer
+to **@1**. Use `--search-ks 1 3 20` to choose other increasing cutoffs;
+cutoff 1 is required and the tool allows at most 20. Changing cutoffs or
+upgrading from an @1-only checkpoint requires a new output directory.
 
 These values describe **harness feasibility under this exact verification
 protocol**, not the quality of an agent's legal reasoning. Search and get
-remain independent checks: search evaluates its top returned document number;
+remain independent checks: search evaluates ranked returned document numbers;
 get resolves the gold number directly in the corpus.
 
 After upgrading from the earlier exact-title/`lawId` verifier, use a **new
