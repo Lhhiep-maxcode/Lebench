@@ -1,0 +1,9 @@
+numpy>=1.24
+scipy>=1.10
+scikit-learn>=1.3
+pyarrow>=14
+tqdm>=4.60
+# RGT_LLM_PROVIDER=openai (any OpenAI-compatible endpoint)
+openai>=1.40
+# RGT_LLM_PROVIDER=litellm only:
+# litellm>=1.50
