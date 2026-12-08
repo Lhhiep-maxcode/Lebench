@@ -110,6 +110,49 @@ RGT_LLM_BASE_URL=http://10.0.0.5:8000/v1
 Kiểm tra cấu hình: `python -m retrieval_gt show-config` in đường dẫn và tham số LLM, không in key.
 `python -m retrieval_gt check-llm` gửi một request nhỏ cho từng role.
 
+## 3b. Bàn giao sang server khác
+
+**1. Code.** Lấy repo, nhánh chứa `retrieval_gt/`. Các file benchmark `input/*.jsonl` đã nằm trong git, nên
+đi theo code; bước loại trừ bản án cần chúng.
+
+**2. Dữ liệu** (bị gitignore, phải chép riêng). Chỉ cần các phần sau:
+
+| Nguồn | Cần chép | Dung lượng | Không cần |
+|---|---|---|---|
+| Kho luật | `vietnamese-legal-corpus/data/train-*.jsonl.gz` | ~0,5 GB | `index.faiss`, `id_map.jsonl` |
+| Kho bản án | `cbba-toaan-gov-vn/documents-*.parquet` (16 file) | ~4,4 GB | `embeddings-*.parquet` (~33 GB) |
+
+Không cần chép `output/`: S0 build lại trong khoảng 30 giây.
+
+**3. Môi trường.** Python ≥ 3.10, rồi `python3 -m pip install -r requirements-retrieval-gt.txt`.
+Tài nguyên: 16 CPU (đặt `RGT_WORKERS` cho phù hợp), khoảng 14 GB RAM cho `bm25-run`, khoảng 8 GB đĩa
+cho `RGT_WORK_DIR`.
+
+**4. `.env`.** `cp .env.example .env`, rồi sửa:
+
+- `RGT_LEGAL_CORPUS_DIR`, `RGT_JUDGMENT_CORPUS_DIR`: đường dẫn tới dữ liệu đã chép (tuyệt đối, hoặc
+  tương đối so với repo).
+- `RGT_LLM_BASE_URL`, `RGT_LLM_API_KEY` (`EMPTY` nếu server không cần key), `RGT_LLM_MODEL` (đúng id
+  mà `GET /v1/models` trả về).
+- `RGT_LLM_CONCURRENCY`: theo sức server, thường 32–64 với vLLM.
+- Model có chế độ suy nghĩ: tăng `RGT_LLM_MAX_TOKENS` (ví dụ 8192), hoặc tắt suy nghĩ bằng `RGT_LLM_EXTRA_BODY`.
+  Phần `<think>…</think>` tự được bỏ trước khi parse JSON.
+- Để trống `RGT_LLM_PRICE_*`; khi đó `--max-cost` bị bỏ qua (có cảnh báo).
+- Không để sót dòng `RGT_LLM_VERIFY_*` / `RGT_LLM_JUDGE_*` trỏ tới model không có trên server. Các dòng
+  theo role thắng dòng chung.
+
+**5. Kiểm tra rồi chạy.**
+
+```bash
+python3 -m unittest discover -s tests -p 'test_retrieval_gt_*.py'   # logic, không gọi LLM thật
+python3 -m retrieval_gt show-config                                   # đường dẫn + tham số LLM (không in key)
+python3 -m retrieval_gt check-llm                                     # 1 request nhỏ cho mỗi role
+PYTHON=python3 scripts/retrieval_gt_smoke.sh output/retrieval_gt_smoke   # vài chục request, toàn pipeline
+```
+
+Smoke test chạy qua thì làm theo mục 5, trong `tmux` hoặc `nohup` vì các bước LLM chạy lâu. Bị ngắt thì chạy
+lại đúng lệnh đó: các mục đã xong được bỏ qua.
+
 ## 4. Chạy thử nhanh (smoke test)
 
 ```bash

@@ -299,6 +299,9 @@ def run_mine(paths, target=10000, sample_rate=0.05, category_rates=None, per_uni
     store = UnitStore(paths.units_db)
     law_articles = store.doc_articles({v['doc_id'] for versions in index.values() for v in versions})
     names, numbers = benchmark_exclusions(paths.benchmark_files)
+    if not names:
+        log.warning('no benchmark judgment found in RGT_BENCHMARK_FILES (%s): nothing will be excluded',
+                    ', '.join(map(str, paths.benchmark_files)) or 'no file matched')
     rates = dict(DEFAULT_CATEGORY_RATES if category_rates is None else category_rates)
     ctx = {
         'law_index': index, 'law_articles': law_articles, 'excluded_names': names, 'excluded_numbers': numbers,
@@ -332,7 +335,9 @@ def run_mine(paths, target=10000, sample_rate=0.05, category_rates=None, per_uni
     if save_pool:
         write_jsonl(out_dir / 'pool.jsonl', pool_rows)
     stats = {
-        'files': len(files), 'judgments': dict(judgments), 'citation_outcomes': dict(reasons.most_common()),
+        'files': len(files), 'benchmark_files': len(paths.benchmark_files),
+        'excluded_benchmark_judgments': len(names), 'excluded_case_numbers': len(numbers),
+        'judgments': dict(judgments), 'citation_outcomes': dict(reasons.most_common()),
         'pool_candidates': len(pool_rows), 'selected': len(chosen),
         'pool_by_category': dict(Counter(c['category'] for c in pool_rows).most_common()),
         'selected_by_category': dict(Counter(c['category'] for c in chosen).most_common()),

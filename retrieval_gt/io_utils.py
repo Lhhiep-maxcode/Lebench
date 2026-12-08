@@ -72,6 +72,8 @@ def run_llm_stage(items, key, worker, out_path, settings, limit=None, max_cost=N
     model) stops the stage instead of failing every item.
     Returns a summary dict.
     """
+    if max_cost is not None and settings.cost(0, 0) is None:
+        log.warning('--max-cost ignored: RGT_LLM_PRICE_INPUT_PER_M / RGT_LLM_PRICE_OUTPUT_PER_M are not set')
     done = latest_by_key(out_path, key)
     pending = [item for item in items
                if item[key] not in done or done[item[key]].get('status') in RETRY_STATUSES]
