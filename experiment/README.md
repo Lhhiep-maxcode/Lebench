@@ -57,6 +57,37 @@ python3 -m experiment.solvability \
 The offline command uses the pass/fail decisions already stored in that file;
 it does not apply newer scoring rules or infer @5/@10 from old @1-only results.
 
+## Keep only fully solvable samples
+
+Use the filtering script to make a separate JSONL subset for every available
+cutoff. A sample is kept at @K only when **every** citation in that sample has
+`feasible_at[str(K)] == 1`. This is a sample-level filter; the solvability
+rates above are label-level metrics.
+
+```bash
+python3 -m experiment.filter_solvable \
+  --results output/solvability/solvability_results.jsonl \
+  --dataset input/rule_recall.jsonl \
+  --output-dir output/solvability_filtered
+```
+
+The `--dataset` file must be the **exact task JSONL used for that solvability
+run**. The script validates IDs and expected answers before writing and keeps
+all original task fields. It writes `solvable_samples_at1.jsonl`,
+`solvable_samples_at5.jsonl`, and so on, plus
+`solvability_filter_summary.json` with kept/removed counts and removed IDs.
+Use `--ks 1 5` to export selected cutoffs. If `--dataset` is omitted, the
+output subsets contain saved solvability result rows instead of original
+benchmark tasks.
+
+A malformed JSONL line is an error by default. For an interrupted copy with
+only a torn final line, `--allow-truncated-tail` exports the complete prefix
+and marks the summary as `partial: true`; those subsets do not represent the
+full benchmark. The current file at `C:\Users\admin\Downloads\solvability_results.jsonl`
+has such a torn line at 477 and does not match the current local
+`input/rule_recall.jsonl`, so use its original matching task file for a
+full original-task export.
+
 For each citation, search uses the gold document title and requests the
 largest configured `top_k` once (10 by default). A hit
 passes when its corpus `so_ky_hieu` equals gold `document[i].location.docs.number`

@@ -102,7 +102,7 @@ Bắt đầu từ pháp luật hình sự nội dung; chỉ tìm pháp luật t�
 
 Tìm pháp luật nội dung dân sự; chỉ xét tố tụng dân sự khi thực sự cần để giải quyết Issue. Xác định quan hệ cụ thể trước khi mở rộng sang văn bản chuyên ngành.
 
-- Giao dịch, hợp đồng, nghĩa vụ: tìm quy định về chủ thể, đại diện, giao kết, hình thức, hiệu lực/vô hiệu, thực hiện, vi phạm, chấm dứt, hoàn trả và bảo đảm nghĩa vụ. Xác định lãi, bồi thường hoặc phạt nếu có căn cứ.
+- Giao dịch, hợp đồng, nghĩa vụ: tìm quy định về chủ thể, đại diện, giao kết, hình thức, năng lực hành vi, hiệu lực/vô hiệu, thực hiện, vi phạm, chấm dứt, hoàn trả và bảo đảm nghĩa vụ. Xác định lãi, bồi thường hoặc phạt nếu có căn cứ.
 - Quyền tài sản, thừa kế, bồi thường ngoài hợp đồng: tìm điều kiện xác lập quyền, nguồn gốc tài sản, chủ thể có quyền, thời điểm phát sinh quyền, cách xác định thiệt hại và căn cứ bảo vệ quyền. Với nhà, đất, tài sản đăng ký hoặc giao dịch tín dụng, tìm quy định chuyên ngành tương ứng.
 - Kiểm tra thời hiệu khởi kiện, định giá, yêu cầu hủy quyết định cá biệt hoặc điều kiện tố tụng khi chúng thực sự quyết định Issue; không đưa thẩm quyền Tòa án, thụ lý, hòa giải, chứng minh, sự có mặt/vắng mặt hoặc đình chỉ thường lệ vào kết quả. Tìm căn cứ hậu quả, lãi chậm trả thuộc nghĩa vụ đang tranh chấp, không tìm án phí hoặc thủ tục thi hành án thường lệ.
 
@@ -110,7 +110,7 @@ Tìm pháp luật nội dung dân sự; chỉ xét tố tụng dân sự khi th�
 
 Tìm pháp luật hôn nhân và gia đình; chỉ xét tố tụng dân sự khi trực tiếp cần cho Issue. Phân biệt tranh chấp với yêu cầu công nhận hoặc giải quyết việc dân sự.
 
-- Xác định quan hệ hôn nhân, thời điểm kết hôn/chung sống, đăng ký hoặc công nhận hôn nhân, điều kiện kết hôn, căn cứ chấm dứt và hậu quả pháp lý.
+- Xác định quan hệ hôn nhân hợp pháp (nếu hợp pháp thì áp dụng pháp luật hôn nhân và gia đình, nếu không hợp pháp thì áp dụng pháp luật dân sự), thời điểm kết hôn/chung sống, đăng ký hoặc công nhận hôn nhân, điều kiện kết hôn, căn cứ chấm dứt và hậu quả pháp lý.
 - Có con: tìm quy định về xác định quan hệ cha mẹ con, quyền và nghĩa vụ chăm sóc, nuôi dưỡng, cấp dưỡng, thăm nom, thay đổi người nuôi con hoặc các vấn đề tương ứng.
 - Có tài sản, nghĩa vụ chung/riêng, quyền người thứ ba: tìm chế độ tài sản, nguyên tắc phân chia, nghĩa vụ và quy định về tài sản cụ thể trong pháp luật dân sự, đất đai, nhà ở, tín dụng hoặc lĩnh vực liên quan. Với yếu tố nước ngoài, kiểm tra pháp luật áp dụng và thẩm quyền.
 - Chỉ tìm quy định tố tụng khi trực tiếp quyết định Issue; không tìm án phí hay thủ tục thi hành nghĩa vụ thường lệ. Chú ý đặc biệt quy định chuyển tiếp đối với quan hệ hôn nhân hình thành trong quá khứ.
@@ -119,7 +119,7 @@ Tìm pháp luật hôn nhân và gia đình; chỉ xét tố tụng dân sự kh
 
 Tìm pháp luật điều chỉnh hoạt động kinh doanh, thương mại cụ thể, pháp luật dân sự trong phạm vi áp dụng bổ sung và pháp luật tố tụng dân sự nếu trực tiếp cần cho Issue. Không mặc định mọi tranh chấp giữa doanh nghiệp đều chỉ áp dụng luật thương mại.
 
-- Xác định loại giao dịch, chủ thể, mục đích, thỏa thuận, nghĩa vụ, vi phạm, thời hiệu, chế tài, miễn trách nhiệm, bồi thường và lãi. Tìm quy tắc riêng của loại giao dịch.
+- Xác định về chủ thể, tư cách các bên tham gia, loại giao dịch, chủ thể, mục đích, thỏa thuận, nghĩa vụ, vi phạm, thời hiệu, chế tài, miễn trách nhiệm, bồi thường và lãi. Tìm quy tắc riêng của loại giao dịch.
 - Nếu có tín dụng, bảo đảm, bảo hiểm, vận tải, xây dựng, đầu tư, doanh nghiệp, sở hữu trí tuệ hoặc lĩnh vực đặc thù, tìm văn bản điều chỉnh trực tiếp hoạt động đó và quy định chi tiết. Không lấy giới hạn lãi của khoản vay dân sự áp dụng máy móc cho hợp đồng tín dụng.
 - Kiểm tra thỏa thuận trọng tài, điều kiện giải quyết tranh chấp, yếu tố nước ngoài và điều ước quốc tế khi trực tiếp liên quan; không thêm thẩm quyền Tòa án thường lệ. Tìm căn cứ xử lý tài sản khi đó là nội dung tranh chấp; không tìm án phí hoặc thủ tục thi hành nghĩa vụ thường lệ.
 
@@ -140,6 +140,10 @@ Tìm pháp luật lao động và các quy định chuyên ngành về việc l�
 - Có chấm dứt hợp đồng, kỷ luật, sa thải: tìm căn cứ, trình tự, thời hiệu xử lý, báo trước, trợ cấp, bồi thường, nhận lại làm việc và nghĩa vụ phát sinh.
 - Có tiền lương, thời giờ, tai nạn lao động hoặc bảo hiểm: tìm quy định về quyền lợi, mức và điều kiện hưởng, đóng bảo hiểm, trách nhiệm của các bên; kiểm tra địa bàn và giai đoạn nếu quy định thay đổi theo thời gian.
 - Tìm điều kiện giải quyết tranh chấp, ngoại lệ hòa giải, trọng tài hoặc thời hiệu khi trực tiếp quyết định Issue; không tìm thủ tục hòa giải, tố tụng, án phí hoặc miễn giảm án phí thường lệ. Phân biệt tranh chấp lao động với khiếu kiện hành chính hoặc tranh chấp dân sự khác dựa trên bản chất yêu cầu.
+- Lưu ý: Tách "Quan hệ lao động" với "Quan hệ cán bộ, công chức, viên chức":
+    - Người lao động làm việc theo hợp đồng lao động -> Áp dụng Bộ luật Lao động & Bộ luật tố tụng dân sự
+    - Viên chức làm việc theo hợp đồng làm việc tại đơn vị sự nghiệp công lập -> Áp dụng Luật Viên chức
+    - Công chức -> Áp dụng Luật Cán bộ, công chức & Luật Tố tụng hành chính.
 
 ### 4.7. Phục hồi, phá sản (Bankruptcy)
 
@@ -147,7 +151,7 @@ Tìm pháp luật chuyên biệt điều chỉnh thủ tục phục hồi/phá s
 
 - Xác định điều kiện mất khả năng thanh toán, chủ thể nộp đơn, thẩm quyền, thủ tục, các giai đoạn phục hồi/phá sản, quản lý tài sản, hội nghị chủ nợ và quyền quyết định của Tòa án.
 - Tìm quy định về nghĩa vụ, chủ nợ, tài sản bảo đảm, giao dịch vô hiệu, bảo toàn và phân chia tài sản, quyền người lao động khi liên quan; không thêm án phí hoặc thủ tục thi hành thường lệ. Mở rộng sang pháp luật doanh nghiệp, hợp tác xã, dân sự, tín dụng, lao động khi cần.
-- Phân biệt việc đòi nợ với thủ tục phá sản; phân biệt mất khả năng thanh toán với việc đã bị tuyên bố phá sản; kiểm tra chế độ đặc thù và chuyển tiếp.
+- Phân biệt việc đòi nợ với thủ tục phá sản; phân biệt mất khả năng thanh toán với việc đã bị tuyên bố phá sản; kiểm tra chế độ đặc thù và chuyển tiếp. Nhận diện hiệu ứng tạm đình chỉ khi vụ việc dân sự, kinh doanh thương mại hoặc lao động có tình tiết một bên đương sự đang bị Tòa án thụ lý hoặc mở thủ tục phá sản, kích hoạt ngay quy tắc kiểm tra tạm đình chỉ giải quyết vụ án / tạm đình chỉ thi hành án theo Luật Phá sản, thay vì tiếp tục giải quyết như một vụ kiện đòi nợ thông thường.
 
 ### 4.8. Kinh tế (Economic), hỗn hợp hoặc chưa rõ loại
 
