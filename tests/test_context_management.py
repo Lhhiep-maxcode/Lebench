@@ -41,6 +41,9 @@ class ScriptedClient:
             'id': f'call_{self.agent_calls}', 'type': 'function',
             'function': {'name': name, 'arguments': json.dumps(args)}}]}
 
+    def count_tokens(self, messages, *, tools=None):
+        return request_tokens(messages, TOOLS if tools is None else tools)
+
 
 class LargeDatabase:
     def get(self, rule_id):
@@ -51,6 +54,25 @@ class LargeDatabase:
 
 
 class ContextManagementTests(unittest.TestCase):
+    def test_server_token_count_sets_effective_window_and_snapshot_size(self):
+        class ServerCount(ScriptedClient):
+            max_model_len = 7000
+
+            def count_tokens(self, messages, *, tools=None):
+                return 123 if len(messages) == 2 else 456
+
+        client = ServerCount()
+        initial = [{'role': 'system', 'content': 'System rule'},
+                   {'role': 'user', 'content': 'Find a law'}]
+        controller = ContextController(client, initial, TOOLS,
+                                       context_window=10000, max_tokens=512,
+                                       score_max_tokens=256, compact_max_tokens=256)
+        self.assertEqual(controller.context_window, 7000)
+        controller.snapshot('agent', 1, initial, TOOLS, 512)
+        self.assertEqual(controller.trajectories[0]['prompt_tokens'], 123)
+        self.assertEqual(controller.trajectories[0]['token_count_source'],
+                         'vllm_tokenize')
+
     def test_chunks_overlap_and_preserve_document(self):
         document = 'Một đoạn văn bản dài.\n' * 100
         chunks = split_overlapping(document, 180)

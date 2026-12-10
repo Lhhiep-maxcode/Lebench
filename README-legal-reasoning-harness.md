@@ -72,7 +72,8 @@ the bar display.
 - `rule_recall_trajectories.jsonl.gz`: one compressed JSONL row **before each**
   agent, document-chunk scorer, or compaction model request. Rows share the
   sample `id` and include `kind`, `step`, `messages`, exact `wire_messages`,
-  `tools`, output-token limit, and estimated prompt size. Read with Python's
+  `tools`, output-token limit, exact server-reported `prompt_tokens`, and
+  `token_count_source`. Read with Python's
   `gzip.open(path, 'rt', encoding='utf-8')`.
 - `rule_recall_summary.jsonl`: one row of aggregate metrics and status counts,
   written after the run completes.
@@ -82,11 +83,23 @@ Task note files are stored under `rule_workspaces/` in the same folder.
 ### Long documents and context
 
 `--context-window` is the chat model's total token capacity (default 131072).
-The runner reserves `--max-tokens` for the next agent response and an additional
-safety margin. It estimates input tokens conservatively from UTF-8 bytes; the
-estimate is not an exact model-tokenizer count. Keep `--max-tokens` well below
-`--context-window`; for example, 128000 output tokens with a 131072-token
-context leaves almost no room for the case, skill, and tool messages.
+The runner uses the smaller of that value and `max_model_len` reported by the
+chat server's `/tokenize` endpoint. Before each model request, it sends the
+messages, tool definitions (when used), and chat-template settings to that
+endpoint to count the rendered prompt tokens. It reserves `--max-tokens` for
+the next agent response and keeps an additional safety margin. UTF-8 length
+is used only to propose initial document chunk boundaries; the endpoint count
+determines whether each proposed prompt fits. The runner stops with a clear
+error if the token-count endpoint is unavailable. Keep `--max-tokens` well
+below the model's context capacity; for example, 128000 output tokens with a
+131072-token context leaves almost no room for the case, skill, and tools.
+
+By default the tokenizer URL is derived from `--base-url`: for
+`http://127.0.0.1:8000/v1` it is `http://127.0.0.1:8000/tokenize`.
+If the chat gateway does not route `/tokenize`, pass the direct vLLM URL,
+for example `--token-count-url http://127.0.0.1:8000/tokenize`. The tokenizer
+must serve the same model and chat template as the chat endpoint. Token counts
+add HTTP requests and may slow long runs.
 
 When a `get_legal_rule` result would cross 80% of the usable input budget, the runner splits
 the document into overlapping chunks. Each chunk uses up to 80% of the space
@@ -107,7 +120,8 @@ older completed tool exchanges, retains the original task and most recent
 exchanges, and continues. The conversation file preserves the full original
 agent/tool transcript; `compactions` holds summaries and before/after sizes.
 `context_error` means a request could not fit; `auxiliary_error` means the
-scoring or compaction model failed. Inspect the sample's `error` rather than
+scoring or compaction model failed; `token_count_error` means exact counting
+failed during a task. Inspect the sample's `error` rather than
 treating either status as a retrieval failure. With `--verbosity 1`, the runner
 prints each chunk score and compaction as it happens.
 `--chunk-score-max-tokens` and `--compaction-max-tokens` control the output

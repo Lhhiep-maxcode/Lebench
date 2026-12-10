@@ -15,6 +15,7 @@ from legal_reasoning_harness.citation_scoring import citation_key, score_submiss
 from legal_reasoning_harness.harness import TOOL_SPECS, ToolSession
 from legal_reasoning_harness.hf_database import HFDocumentDatabase, require_corpus
 from legal_reasoning_harness.rule_recall_runner import TOOLS, run_task
+from legal_reasoning_harness.context_management import request_tokens
 
 
 class FakeEmbedder:
@@ -38,6 +39,9 @@ class FakeChat:
         return {'role': 'assistant', 'content': '', 'tool_calls': [
             {'id': 'call_' + str(len(self.messages)), 'type': 'function',
              'function': {'name': name, 'arguments': json.dumps(arguments)}}]}
+
+    def count_tokens(self, messages, *, tools=None):
+        return request_tokens(messages, TOOLS if tools is None else tools)
 
 
 def make_corpus(directory):

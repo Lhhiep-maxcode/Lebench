@@ -32,7 +32,7 @@ from .embedding import APIEmbedder
 from .harness import TOOL_SPECS, ToolSession, ScoreAccumulator, tool_metrics
 from .hf_database import HFDocumentDatabase, require_corpus
 from .context_management import (AuxiliaryModelError, ContextBudgetError,
-                                 ContextController)
+                                 ContextController, TokenCountError, wire_messages)
 from .network import api_base_url, urlopen_direct
 
 
@@ -147,7 +147,7 @@ def _parallel_results(tasks, workers, corpus_dir, embedding_model, client_option
 
 class ChatClient:
     def __init__(self, base_url, model, api_key='dummy', timeout=600, max_tokens=4096,
-                 extra_body=None):
+                 extra_body=None, token_count_url=None):
         if extra_body is None:
             extra_body = {}
         if not isinstance(extra_body, dict):
@@ -156,7 +156,11 @@ class ChatClient:
         conflicts = reserved & extra_body.keys()
         if conflicts:
             raise ValueError('Chat extra body cannot override: ' + ', '.join(sorted(conflicts)))
-        self.url = api_base_url(base_url) + '/chat/completions'
+        base = api_base_url(base_url)
+        self.url = base + '/chat/completions'
+        self.token_count_url = api_base_url(
+            token_count_url or (base[:-3] if base.endswith('/v1') else base) + '/tokenize')
+        self.max_model_len = None
         self.model, self.api_key = model, api_key
         self.timeout, self.max_tokens = timeout, max_tokens
         self.extra_body = dict(extra_body)
@@ -164,10 +168,8 @@ class ChatClient:
     def complete(self, messages, *, tools=None, max_tokens=None):
         # reasoning_content is kept in the saved trace; it is not a standard
         # Chat Completions request field, so omit it from follow-up requests.
-        wire_messages = [{k: v for k, v in message.items() if k != 'reasoning_content'}
-                         for message in messages]
         active_tools = TOOLS if tools is None else tools
-        payload = {'model': self.model, 'messages': wire_messages,
+        payload = {'model': self.model, 'messages': wire_messages(messages),
                    'max_tokens': self.max_tokens if max_tokens is None else max_tokens,
                    'stream': False}
         if active_tools:
@@ -189,6 +191,36 @@ class ChatClient:
             return message
         except (KeyError, IndexError, TypeError) as exc:
             raise ValueError('Chat server returned no assistant message') from exc
+
+    def count_tokens(self, messages, *, tools=None):
+        """Ask the chat model's vLLM tokenizer to render and count this prompt."""
+        active_tools = TOOLS if tools is None else tools
+        payload = {'model': self.model, 'messages': wire_messages(messages),
+                   'add_generation_prompt': True}
+        if active_tools:
+            payload['tools'] = active_tools
+        for key in ('chat_template_kwargs', 'chat_template', 'mm_processor_kwargs'):
+            if key in self.extra_body:
+                payload[key] = self.extra_body[key]
+        request = urllib.request.Request(
+            self.token_count_url,
+            data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+            headers={'Content-Type': 'application/json',
+                     'Authorization': 'Bearer ' + self.api_key})
+        try:
+            with urlopen_direct(request, timeout=self.timeout) as response:
+                data = json.load(response)
+        except urllib.error.HTTPError as exc:
+            detail = exc.read(2000).decode('utf-8', errors='replace')
+            raise RuntimeError(f'Tokenizer HTTP {exc.code} at {self.token_count_url}: '
+                               f'{detail}') from exc
+        count = data.get('count') if isinstance(data, dict) else None
+        if type(count) is not int or count < 0:
+            raise ValueError(f'Tokenizer at {self.token_count_url} returned no valid count')
+        maximum = data.get('max_model_len')
+        if type(maximum) is int and maximum > 0:
+            self.max_model_len = maximum
+        return count
 
 
 def _assistant_message(raw):
@@ -280,12 +312,14 @@ def run_task(sample, database, client, *, max_steps=24, workspace_root='output/r
                                     compact_max_tokens=compact_max_tokens,
                                     snapshot_path=snapshot_path,
                                     on_event=context_event)
-    except ContextBudgetError as exc:
+    except (ContextBudgetError, TokenCountError) as exc:
         metrics = tool_metrics([])
         metrics.update({'llm_steps': 0, 'llm_requests': 0,
                         'chunk_scoring_calls': 0, 'compactions': 0})
         return update_result_scores({
-            'id': task_id, 'status': 'context_error', 'error': str(exc),
+            'id': task_id,
+            'status': ('token_count_error' if isinstance(exc, TokenCountError)
+                       else 'context_error'), 'error': str(exc),
             'submitted_rule_ids': [], 'expected_answer': expected, 'metrics': metrics,
             'conversation': {'messages': initial_messages, 'tools': TOOLS,
                              'compactions': [], 'document_scoring': []},
@@ -300,8 +334,10 @@ def run_task(sample, database, client, *, max_steps=24, workspace_root='output/r
         try:
             raw_assistant = context.agent_call(step)
             assistant = _assistant_message(raw_assistant)
-        except (ContextBudgetError, AuxiliaryModelError) as exc:
-            status = 'context_error' if isinstance(exc, ContextBudgetError) else 'auxiliary_error'
+        except (ContextBudgetError, AuxiliaryModelError, TokenCountError) as exc:
+            status = ('token_count_error' if isinstance(exc, TokenCountError) else
+                      'context_error' if isinstance(exc, ContextBudgetError) else
+                      'auxiliary_error')
             error = f'{type(exc).__name__}: {exc}'
             log(f'step {step}: context preparation failed')
             break
@@ -360,9 +396,10 @@ def run_task(sample, database, client, *, max_steps=24, workspace_root='output/r
                     if name == 'get_legal_rule':
                         observation = context.score_large_document(
                             observation, step=step, call_id=call_id)
-            except (ContextBudgetError, AuxiliaryModelError) as exc:
-                status = ('context_error' if isinstance(exc, ContextBudgetError)
-                          else 'auxiliary_error')
+            except (ContextBudgetError, AuxiliaryModelError, TokenCountError) as exc:
+                status = ('token_count_error' if isinstance(exc, TokenCountError) else
+                          'context_error' if isinstance(exc, ContextBudgetError) else
+                          'auxiliary_error')
                 error = f'{type(exc).__name__}: {exc}'
                 log(f'step {step}: context handling failed for {name}')
                 failure = {'error': error}
@@ -400,7 +437,7 @@ def run_task(sample, database, client, *, max_steps=24, workspace_root='output/r
             context.append({'role': 'tool', 'tool_call_id': call_id,
                             'content': json.dumps(observation, ensure_ascii=False),
                             'reasoning_content': ''})
-        if status in ('context_error', 'auxiliary_error'):
+        if status in ('context_error', 'auxiliary_error', 'token_count_error'):
             break
         if status == 'submitted':
             break
@@ -433,7 +470,7 @@ def run_benchmark(tasks, output_folder, *, corpus_dir, base_url, model,
                   embedding_api_key='dummy', max_steps=24, max_tokens=4096,
                   context_window=131072, score_max_tokens=2048,
                   compact_max_tokens=2048,
-                  chat_extra_body=None,
+                  chat_extra_body=None, token_count_url=None,
                   request_timeout=600, debug=False, verbosity=0,
                   search_threads=1, workers=1, show_progress=False):
     if not 1 <= search_threads <= 8:
@@ -459,7 +496,8 @@ def run_benchmark(tasks, output_folder, *, corpus_dir, base_url, model,
     embedder = APIEmbedder(embedding_base_url, embedding_model,
                            embedding_api_key, request_timeout)
     client = ChatClient(base_url, model, api_key, request_timeout, max_tokens,
-                        extra_body=chat_extra_body)
+                        extra_body=chat_extra_body,
+                        token_count_url=token_count_url)
     full_index_gib = manifest['rows'] * manifest['dimension'] * 4 / (1024 ** 3)
     print(f'FAISS/OpenBLAS search threads: {search_threads}; full float32 index: '
           f'about {full_index_gib:.1f} GiB', file=sys.stderr, flush=True)
@@ -487,6 +525,23 @@ def run_benchmark(tasks, output_folder, *, corpus_dir, base_url, model,
                                          (output, conversation_output, trajectory_output,
                                           summary_output)}):
         raise ValueError('Task workspace must differ from tasks, corpus, and output files')
+    try:
+        client.count_tokens([{'role': 'user', 'content': 'tokenizer preflight'}],
+                            tools=TOOLS)
+    except Exception as exc:
+        raise ValueError(
+            f'Chat token-count endpoint failed '
+            f'({getattr(client, "token_count_url", "configured endpoint")}). '
+            'Expose vLLM /tokenize or set --token-count-url to its direct URL. '
+            f'Detail: {exc}') from exc
+    server_window = getattr(client, 'max_model_len', None)
+    if type(server_window) is int and server_window > 0:
+        effective_window = min(context_window, server_window)
+        if (effective_window - max_tokens -
+                max(512, int(effective_window * 0.02)) < 512):
+            raise ValueError(
+                f'max_tokens={max_tokens} leaves no usable prompt space in the '
+                f'server model context of {server_window} tokens; reduce --max-tokens')
     output_folder.mkdir(parents=True, exist_ok=True)
     trajectory_spool_dir = output_folder / '.trajectory_spool'
     trajectory_spool_dir.mkdir(mode=0o700, exist_ok=True)
@@ -511,7 +566,8 @@ def run_benchmark(tasks, output_folder, *, corpus_dir, base_url, model,
     else:
         client_options = {'base_url': base_url, 'model': model, 'api_key': api_key,
                           'timeout': request_timeout, 'max_tokens': max_tokens,
-                          'extra_body': chat_extra_body}
+                          'extra_body': chat_extra_body,
+                          'token_count_url': token_count_url}
         result_rows = _parallel_results(tasks, workers, corpus_dir, embedding_model,
                                         client_options, task_options, embedding_base_url,
                                         embedding_api_key, request_timeout, search_threads)

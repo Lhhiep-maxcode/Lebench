@@ -14,6 +14,7 @@ from unittest.mock import patch
 from legal_reasoning_harness.__main__ import json_object, main
 from legal_reasoning_harness.rule_recall_runner import (ChatClient, _assistant_message,
                                                 run_benchmark, run_task)
+from legal_reasoning_harness.context_management import request_tokens
 from legal_reasoning_harness.rescore import rescore_results
 from test_hf_benchmark import FakeChat, FakeEmbedder, make_corpus
 
@@ -77,8 +78,11 @@ class DirectRunnerTests(unittest.TestCase):
             def do_POST(self):
                 body = self.rfile.read(int(self.headers['Content-Length']))
                 received.append(json.loads(body))
-                payload = json.dumps({'choices': [{'message': {
-                    'role': 'assistant', 'content': '', 'tool_calls': []}}]}).encode()
+                response = ({'count': 17, 'max_model_len': 131072}
+                            if self.path == '/tokenize' else
+                            {'choices': [{'message': {
+                                'role': 'assistant', 'content': '', 'tool_calls': []}}]})
+                payload = json.dumps(response).encode()
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json')
                 self.send_header('Content-Length', str(len(payload)))
@@ -102,6 +106,9 @@ class DirectRunnerTests(unittest.TestCase):
                                         extra_body={'chat_template_kwargs': {
                                             'thinking': thinking}})
                 configured.complete([{'role': 'user', 'content': 'Find a law'}])
+            self.assertEqual(configured.count_tokens([{'role': 'user',
+                                                       'content': 'Find a law'}]), 17)
+            self.assertEqual(configured.max_model_len, 131072)
         finally:
             server.shutdown()
             thread.join()
@@ -120,6 +127,9 @@ class DirectRunnerTests(unittest.TestCase):
         self.assertIs(received[3]['chat_template_kwargs']['thinking'], False)
         self.assertEqual(received[2]['model'], 'mock')
         self.assertEqual(received[3]['tool_choice'], 'auto')
+        self.assertIn('tools', received[4])
+        self.assertEqual(received[4]['chat_template_kwargs'], {'thinking': False})
+        self.assertTrue(received[4]['add_generation_prompt'])
 
     def test_chat_extra_body_cannot_override_tool_loop_fields(self):
         with self.assertRaisesRegex(ValueError, 'cannot override: messages'):
@@ -204,6 +214,10 @@ class DirectRunnerTests(unittest.TestCase):
                     response = {'data': [
                         {'index': index, 'embedding': [1.0, 0.0, 0.0, 0.0]}
                         for index, _ in enumerate(request['input'])]}
+                elif self.path == '/tokenize':
+                    response = {'count': request_tokens(
+                        request['messages'], request.get('tools', [])),
+                        'max_model_len': 131072}
                 else:
                     with lock:
                         active[0] += 1

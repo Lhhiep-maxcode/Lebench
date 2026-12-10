@@ -31,6 +31,8 @@ def main(argv=None):
     run.add_argument('--output-folder', type=Path, default=ROOT / 'output',
                      help='Directory for results, conversations, summary, and task notes')
     run.add_argument('--base-url', required=True, help='OpenAI-compatible chat API ending in /v1')
+    run.add_argument('--token-count-url',
+                     help='vLLM chat tokenizer endpoint (default: /tokenize on chat host)')
     run.add_argument('--model', required=True)
     run.add_argument('--extra-body', '--chat-extra-body', dest='chat_extra_body',
                      type=json_object, default=None,
@@ -232,11 +234,13 @@ def main(argv=None):
         score_max_tokens=args.chunk_score_max_tokens,
         compact_max_tokens=args.compaction_max_tokens,
         chat_extra_body=args.chat_extra_body,
+        token_count_url=args.token_count_url,
         request_timeout=args.request_timeout, debug=args.debug,
         verbosity=args.verbosity, search_threads=args.search_threads,
         workers=args.workers, show_progress=args.progress)
     return 1 if any(summary['statuses'].get(status, 0) for status in
-                    ('llm_error', 'runtime_error', 'context_error', 'auxiliary_error', 'error',
+                    ('llm_error', 'runtime_error', 'context_error', 'auxiliary_error',
+                     'token_count_error', 'error',
                      'no_finish_reason')) else 0
 
 
