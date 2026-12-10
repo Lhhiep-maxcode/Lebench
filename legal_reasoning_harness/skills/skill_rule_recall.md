@@ -208,6 +208,8 @@ Tuân thủ định dạng đầu ra do môi trường quy định. Nếu đầu
 
 - `search_legal_rules(query, top_k)`: Tìm theo ngữ nghĩa trên **tiêu đề văn bản** bằng embedding; trả về `id` và `title` của các văn bản gần truy vấn nhất. Kết quả tìm kiếm là ứng viên, chưa xác nhận điều luật liên quan. `top_k` từ 1 đến 20.
 - `get_legal_rule(rule_id)`: Dùng `id` văn bản tìm được để đọc toàn văn `full_content`; xác định Điều cụ thể và kiểm tra nội dung trước khi chọn.
+
+  Nếu kết quả có `partial_document: true`, đó chỉ là đoạn được chọn từ một văn bản quá dài. Dùng `selected_chunk`, `total_chunks` và `character_span` để nhận biết phạm vi đã đọc; không suy diễn rằng đoạn này chứa mọi Điều liên quan trong toàn văn.
 - `check_validity(rule_id, start, end)`: Kiểm tra hiệu lực **cấp văn bản** trong khoảng ngày `YYYY-MM-DD` bằng `ngay_co_hieu_luc` và `ngay_het_hieu_luc`. Kết quả có thể là `valid`, `partially_valid`, `invalid` hoặc `unknown`; vẫn phải đọc quy định chuyển tiếp và sửa đổi ở cấp điều nếu liên quan.
 - `check_relationship(rule_id)`: Xem các quan hệ **trực tiếp** của văn bản với văn bản khác, gồm `target_id`, `target_title` và `relationship_type`. Dùng để lần theo sửa đổi, thay thế, bãi bỏ hoặc quan hệ khác; kiểm tra lại nội dung văn bản liên quan trước khi kết luận tác động pháp lý.
 - `submit_rules(rule_ids)`: Nộp danh sách **trích dẫn cấp Điều** để kết thúc và nhận điểm precision, recall. Mỗi phần tử là chuỗi theo mẫu `Điều {số điều} {tên văn bản pháp luật} {năm của văn bản}`, ví dụ `Điều 114 Luật Tố tụng hành chính 2010`. `rule_ids` ở đây là tên tham số, **không phải** `id` văn bản trả về từ tìm kiếm; không nộp chỉ tên luật hoặc số ID.

@@ -69,10 +69,49 @@ the bar display.
 
 - `rule_recall_results.jsonl`: one compact row per judgment, without `trace`.
 - `rule_recall_conversations.jsonl`: one OpenAI-format conversation per judgment.
+- `rule_recall_trajectories.jsonl.gz`: one compressed JSONL row **before each**
+  agent, document-chunk scorer, or compaction model request. Rows share the
+  sample `id` and include `kind`, `step`, `messages`, exact `wire_messages`,
+  `tools`, output-token limit, and estimated prompt size. Read with Python's
+  `gzip.open(path, 'rt', encoding='utf-8')`.
 - `rule_recall_summary.jsonl`: one row of aggregate metrics and status counts,
   written after the run completes.
 
 Task note files are stored under `rule_workspaces/` in the same folder.
+
+### Long documents and context
+
+`--context-window` is the chat model's total token capacity (default 131072).
+The runner reserves `--max-tokens` for the next agent response and an additional
+safety margin. It estimates input tokens conservatively from UTF-8 bytes; the
+estimate is not an exact model-tokenizer count. Keep `--max-tokens` well below
+`--context-window`; for example, 128000 output tokens with a 131072-token
+context leaves almost no room for the case, skill, and tool messages.
+
+When a `get_legal_rule` result would cross 80% of the usable input budget, the runner splits
+the document into overlapping chunks. Each chunk uses up to 80% of the space
+left after the frozen agent history and output reserve. The **same chat model**
+scores every chunk from 0 to 10 and explains its score. Each scorer call sees
+previous chunk scores and explanations while they fit; otherwise it sees the
+highest previous score and explanation. Scorer calls have no tools and are not
+added to the agent's working conversation. The highest-scored chunk is returned
+as one `get_legal_rule` observation with `partial_document: true`, its chunk
+index, character span, and score. Scores for every chunk are saved under
+`document_scoring` in the conversation file.
+If the server rejects a chunk for context length, the runner splits that chunk
+again; a malformed score gets one JSON-format retry. These attempts appear in
+the trajectory file.
+
+At 80% of the usable input budget, the runner asks the same model to summarize
+older completed tool exchanges, retains the original task and most recent
+exchanges, and continues. The conversation file preserves the full original
+agent/tool transcript; `compactions` holds summaries and before/after sizes.
+`context_error` means a request could not fit; `auxiliary_error` means the
+scoring or compaction model failed. Inspect the sample's `error` rather than
+treating either status as a retrieval failure. With `--verbosity 1`, the runner
+prints each chunk score and compaction as it happens.
+`--chunk-score-max-tokens` and `--compaction-max-tokens` control the output
+allowance for those auxiliary calls (both default to 2048).
 
 `--embedding-base-url` selects the embedding server. `--embedding-model` sets
 the model ID sent in its `/v1/embeddings` requests; if omitted, the runner uses

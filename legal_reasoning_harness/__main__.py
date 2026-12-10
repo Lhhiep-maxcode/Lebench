@@ -47,6 +47,10 @@ def main(argv=None):
     run.add_argument('--max-steps', type=int, default=24)
     run.add_argument('--max-tokens', type=int, default=4096)
     run.add_argument('--context-window', type=int, default=131072)
+    run.add_argument('--chunk-score-max-tokens', type=int, default=2048,
+                     help='Maximum generated tokens in each document-chunk scoring call')
+    run.add_argument('--compaction-max-tokens', type=int, default=2048,
+                     help='Maximum generated tokens in each history-compaction call')
     run.add_argument('--request-timeout', '--startup-timeout', dest='request_timeout',
                      type=int, default=600)
     run.add_argument('--debug', action='store_true')
@@ -181,10 +185,14 @@ def main(argv=None):
         parser.error('--search-threads must be between 1 and 8')
     if not 1 <= args.workers <= 64:
         parser.error('--workers must be between 1 and 64')
-    if args.max_steps < 1 or args.max_tokens < 1 or args.context_window < 4096:
+    if (args.max_steps < 1 or args.max_tokens < 1 or args.context_window < 4096 or
+            args.chunk_score_max_tokens < 1 or args.compaction_max_tokens < 1):
         parser.error('--max-steps and --max-tokens must be positive; --context-window >= 4096')
     if args.max_tokens >= args.context_window:
         parser.error('--max-tokens must be smaller than --context-window')
+    if (args.context_window - args.max_tokens -
+            max(512, int(args.context_window * 0.02)) < 512):
+        parser.error('--max-tokens leaves no usable prompt space; reduce it or increase --context-window')
     if not 1 <= args.request_timeout <= 3600:
         parser.error('--request-timeout must be between 1 and 3600 seconds')
     if not args.tasks.is_file():
@@ -208,6 +216,7 @@ def main(argv=None):
     if args.tasks.resolve() in {folder / name for name in
                                 ('rule_recall_results.jsonl',
                                  'rule_recall_conversations.jsonl',
+                                 'rule_recall_trajectories.jsonl.gz',
                                  'rule_recall_summary.jsonl')}:
         parser.error('--output-folder would overwrite the tasks file')
 
@@ -219,12 +228,16 @@ def main(argv=None):
         embedding_model=args.embedding_model,
         embedding_api_key=os.getenv(args.embedding_api_key_env, 'dummy'),
         max_steps=args.max_steps, max_tokens=args.max_tokens,
+        context_window=args.context_window,
+        score_max_tokens=args.chunk_score_max_tokens,
+        compact_max_tokens=args.compaction_max_tokens,
         chat_extra_body=args.chat_extra_body,
         request_timeout=args.request_timeout, debug=args.debug,
         verbosity=args.verbosity, search_threads=args.search_threads,
         workers=args.workers, show_progress=args.progress)
     return 1 if any(summary['statuses'].get(status, 0) for status in
-                    ('llm_error', 'runtime_error', 'error', 'no_finish_reason')) else 0
+                    ('llm_error', 'runtime_error', 'context_error', 'auxiliary_error', 'error',
+                     'no_finish_reason')) else 0
 
 
 if __name__ == '__main__':

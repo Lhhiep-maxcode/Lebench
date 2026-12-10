@@ -1,6 +1,7 @@
 """Native tool-call request and corpus-level runner tests."""
 
 import argparse
+import gzip
 import json
 import tempfile
 import threading
@@ -18,6 +19,13 @@ from test_hf_benchmark import FakeChat, FakeEmbedder, make_corpus
 
 
 class DirectRunnerTests(unittest.TestCase):
+    def test_cli_rejects_output_budget_that_leaves_no_prompt_space(self):
+        with self.assertRaises(SystemExit) as failure:
+            main(['run-recall', '--base-url', 'http://localhost/v1',
+                  '--model', 'mock', '--embedding-base-url', 'http://localhost/v1',
+                  '--context-window', '131072', '--max-tokens', '128000'])
+        self.assertEqual(failure.exception.code, 2)
+
     def test_reasoning_response_fields_are_preserved(self):
         self.assertEqual(_assistant_message({'content': '', 'reasoning_content': 'old'})[
             'reasoning_content'], 'old')
@@ -87,6 +95,8 @@ class DirectRunnerTests(unittest.TestCase):
             client = ChatClient(f'http://127.0.0.1:{server.server_port}/v1', 'mock',
                                 max_tokens=512)
             client.complete([{'role': 'user', 'content': 'Find a law', 'reasoning_content': ''}])
+            client.complete([{'role': 'user', 'content': 'Score a chunk'}],
+                            tools=[], max_tokens=128)
             for thinking in (True, False):
                 configured = ChatClient(f'http://127.0.0.1:{server.server_port}/v1', 'mock',
                                         extra_body={'chat_template_kwargs': {
@@ -104,10 +114,12 @@ class DirectRunnerTests(unittest.TestCase):
         self.assertEqual(len(names), 12)
         self.assertNotIn('reasoning_content', received[0]['messages'][0])
         self.assertNotIn('chat_template_kwargs', received[0])
-        self.assertIs(received[1]['chat_template_kwargs']['thinking'], True)
-        self.assertIs(received[2]['chat_template_kwargs']['thinking'], False)
-        self.assertEqual(received[1]['model'], 'mock')
-        self.assertEqual(received[2]['tool_choice'], 'auto')
+        self.assertEqual(received[1]['max_tokens'], 128)
+        self.assertNotIn('tools', received[1])
+        self.assertIs(received[2]['chat_template_kwargs']['thinking'], True)
+        self.assertIs(received[3]['chat_template_kwargs']['thinking'], False)
+        self.assertEqual(received[2]['model'], 'mock')
+        self.assertEqual(received[3]['tool_choice'], 'auto')
 
     def test_chat_extra_body_cannot_override_tool_loop_fields(self):
         with self.assertRaisesRegex(ValueError, 'cannot override: messages'):
@@ -161,6 +173,15 @@ class DirectRunnerTests(unittest.TestCase):
             conversation_rows = (output_folder / 'rule_recall_conversations.jsonl').read_text(
                 encoding='utf-8').splitlines()
             self.assertEqual(len(conversation_rows), 1)
+            with gzip.open(output_folder / 'rule_recall_trajectories.jsonl.gz',
+                           'rt', encoding='utf-8') as stream:
+                snapshots = [json.loads(line) for line in stream]
+            self.assertEqual([item['kind'] for item in snapshots], ['agent', 'agent'])
+            self.assertTrue(all(item['id'] == 'case' for item in snapshots))
+            self.assertTrue(all(item['wire_messages'] == [
+                {key: value for key, value in message.items()
+                 if key != 'reasoning_content'} for message in item['messages']]
+                for item in snapshots))
             summary_rows = (output_folder / 'rule_recall_summary.jsonl').read_text(
                 encoding='utf-8').splitlines()
             self.assertEqual(len(summary_rows), 1)

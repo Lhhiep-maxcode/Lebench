@@ -5,6 +5,8 @@ It does not import the DeepSeek Harness SDK or start a separate MCP process.
 """
 
 import json
+import gzip
+from collections import Counter
 import multiprocessing
 import sys
 import time
@@ -23,12 +25,14 @@ import faiss
 from tqdm import tqdm
 
 from .io_utils import rows
-from .files import private_text_output
+from .files import private_gzip_text_output, private_text_output
 from .citation_scoring import score_submission
 from .results import update_result_scores
 from .embedding import APIEmbedder
 from .harness import TOOL_SPECS, ToolSession, ScoreAccumulator, tool_metrics
 from .hf_database import HFDocumentDatabase, require_corpus
+from .context_management import (AuxiliaryModelError, ContextBudgetError,
+                                 ContextController)
 from .network import api_base_url, urlopen_direct
 
 
@@ -157,14 +161,15 @@ class ChatClient:
         self.timeout, self.max_tokens = timeout, max_tokens
         self.extra_body = dict(extra_body)
 
-    def complete(self, messages, *, tools=None):
+    def complete(self, messages, *, tools=None, max_tokens=None):
         # reasoning_content is kept in the saved trace; it is not a standard
         # Chat Completions request field, so omit it from follow-up requests.
         wire_messages = [{k: v for k, v in message.items() if k != 'reasoning_content'}
                          for message in messages]
         active_tools = TOOLS if tools is None else tools
         payload = {'model': self.model, 'messages': wire_messages,
-                   'max_tokens': self.max_tokens, 'stream': False}
+                   'max_tokens': self.max_tokens if max_tokens is None else max_tokens,
+                   'stream': False}
         if active_tools:
             payload.update({'tools': active_tools, 'tool_choice': 'auto'})
         payload.update(self.extra_body)
@@ -224,7 +229,9 @@ def _assistant_message(raw):
 
 
 def run_task(sample, database, client, *, max_steps=24, workspace_root='output/rule_workspaces',
-             debug=False, verbosity=0):
+             debug=False, verbosity=0, context_window=131072, max_tokens=4096,
+             score_max_tokens=2048, compact_max_tokens=2048,
+             trajectory_spool_dir=None):
     prompt, expected = sample.get('input'), sample.get('expected_answer')
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError('Task requires a nonempty input string')
@@ -244,21 +251,60 @@ def run_task(sample, database, client, *, max_steps=24, workspace_root='output/r
                                         'event': event, **fields},
                                         ensure_ascii=False), file=sys.stderr, flush=True)
 
+    def context_event(event, **fields):
+        key = getattr(client, 'api_key', None)
+        if key and key != 'dummy' and isinstance(fields.get('error'), str):
+            fields['error'] = fields['error'].replace(key, '<redacted>')
+        if event == 'chunk_score':
+            log(f"step {fields['step']}: document {fields['rule_id']} chunk "
+                f"{fields['chunk_index'] + 1}/{fields['total_chunks']} "
+                f"scored {fields['score']}/10")
+        elif event == 'compaction':
+            log(f"step {fields['step']}: compacted context "
+                f"{fields['before_tokens']} -> {fields['after_tokens']} estimated tokens")
+        elif event in ('chunk_context_retry', 'agent_context_retry'):
+            log(f"step {fields['step']}: {event}")
+        detail(event, **fields)
+
     session = ToolSession(database, workspace_root, task_id + '-' + uuid.uuid4().hex)
-    messages = [
+    initial_messages = [
         {'role': 'system', 'content': load_system_prompt(), 'reasoning_content': ''},
         {'role': 'user', 'content': prompt, 'reasoning_content': ''},
     ]
+    snapshot_path = (Path(trajectory_spool_dir) / (uuid.uuid4().hex + '.jsonl.gz')
+                     if trajectory_spool_dir is not None else None)
+    try:
+        context = ContextController(client, initial_messages, TOOLS,
+                                    context_window=context_window, max_tokens=max_tokens,
+                                    score_max_tokens=score_max_tokens,
+                                    compact_max_tokens=compact_max_tokens,
+                                    snapshot_path=snapshot_path,
+                                    on_event=context_event)
+    except ContextBudgetError as exc:
+        metrics = tool_metrics([])
+        metrics.update({'llm_steps': 0, 'llm_requests': 0,
+                        'chunk_scoring_calls': 0, 'compactions': 0})
+        return update_result_scores({
+            'id': task_id, 'status': 'context_error', 'error': str(exc),
+            'submitted_rule_ids': [], 'expected_answer': expected, 'metrics': metrics,
+            'conversation': {'messages': initial_messages, 'tools': TOOLS,
+                             'compactions': [], 'document_scoring': []},
+            'trajectories': []})
     trace, status, error = [], 'max_steps', None
     log(f'start; max_steps={max_steps}')
     detail('task_start', max_steps=max_steps)
     for step in range(1, max_steps + 1):
         log(f'step {step}: sending chat request')
-        detail('llm_request', step=step, message_count=len(messages))
+        detail('llm_request', step=step, message_count=len(context.active))
         started = time.monotonic()
         try:
-            raw_assistant = client.complete(messages)
+            raw_assistant = context.agent_call(step)
             assistant = _assistant_message(raw_assistant)
+        except (ContextBudgetError, AuxiliaryModelError) as exc:
+            status = 'context_error' if isinstance(exc, ContextBudgetError) else 'auxiliary_error'
+            error = f'{type(exc).__name__}: {exc}'
+            log(f'step {step}: context preparation failed')
+            break
         except Exception as exc:
             status, error = 'llm_error', f'{type(exc).__name__}: {exc}'
             log(f'step {step}: chat request failed after {time.monotonic() - started:.1f}s')
@@ -268,7 +314,7 @@ def run_task(sample, database, client, *, max_steps=24, workspace_root='output/r
             if debug:
                 error += '\n' + traceback.format_exc()
             break
-        messages.append(assistant)
+        context.append(assistant)
         calls = assistant.get('tool_calls') or []
         log(f'step {step}: chat response after {time.monotonic() - started:.1f}s; '
             f'{len(calls)} tool call(s)')
@@ -311,6 +357,28 @@ def run_task(sample, database, client, *, max_steps=24, workspace_root='output/r
                     status = 'submitted'
                 else:
                     observation = session.dispatch(name, arguments)
+                    if name == 'get_legal_rule':
+                        observation = context.score_large_document(
+                            observation, step=step, call_id=call_id)
+            except (ContextBudgetError, AuxiliaryModelError) as exc:
+                status = ('context_error' if isinstance(exc, ContextBudgetError)
+                          else 'auxiliary_error')
+                error = f'{type(exc).__name__}: {exc}'
+                log(f'step {step}: context handling failed for {name}')
+                failure = {'error': error}
+                trace_item['observation'] = failure
+                trace.append(trace_item)
+                context.append({'role': 'tool', 'tool_call_id': call_id,
+                                'content': json.dumps(failure, ensure_ascii=False),
+                                'reasoning_content': ''})
+                # Keep the saved Chat Completions conversation well formed even
+                # when the assistant requested several tools in one response.
+                for skipped in calls[position + 1:]:
+                    context.append({'role': 'tool', 'tool_call_id': skipped['id'],
+                                    'content': json.dumps({
+                                        'error': 'Skipped after context handling failed'}),
+                                    'reasoning_content': ''})
+                break
             except Exception as exc:
                 observation = {'error': f'{type(exc).__name__}: {exc}'}
             trace_item['observation'] = observation
@@ -329,19 +397,30 @@ def run_task(sample, database, client, *, max_steps=24, workspace_root='output/r
                 f'{time.monotonic() - tool_started:.1f}s; {outcome}')
             detail('tool_result', step=step, call_id=call_id, name=name,
                    observation=observation)
-            messages.append({'role': 'tool', 'tool_call_id': call_id,
-                             'content': json.dumps(observation, ensure_ascii=False),
-                             'reasoning_content': ''})
+            context.append({'role': 'tool', 'tool_call_id': call_id,
+                            'content': json.dumps(observation, ensure_ascii=False),
+                            'reasoning_content': ''})
+        if status in ('context_error', 'auxiliary_error'):
+            break
         if status == 'submitted':
             break
     log(f'finished: {status}; {len(trace)} tool call(s)')
     detail('task_end', status=status, tool_call_count=len(trace))
     selected = session.submitted or []
     metrics = tool_metrics(trace)
-    metrics['llm_steps'] = len([message for message in messages if message['role'] == 'assistant'])
+    metrics['llm_steps'] = len([message for message in context.audit
+                                if message['role'] == 'assistant'])
+    metrics['llm_requests'] = context.trajectory_count
+    metrics['chunk_scoring_calls'] = context.chunk_scoring_calls
+    metrics['compactions'] = len(context.compactions)
     result = {'id': task_id, 'status': status, 'submitted_rule_ids': selected,
               'expected_answer': expected, 'metrics': metrics,
-              'conversation': {'messages': messages, 'tools': TOOLS}}
+              'conversation': {'messages': context.audit, 'tools': TOOLS,
+                               'compactions': context.compactions,
+                               'document_scoring': context.document_scoring},
+              'trajectories': context.trajectories}
+    if snapshot_path is not None and snapshot_path.is_file():
+        result['trajectory_spool'] = str(snapshot_path)
     if error:
         key = getattr(client, 'api_key', None)
         result['error'] = error.replace(key, '<redacted>') if key and key != 'dummy' else error
@@ -352,6 +431,8 @@ def run_benchmark(tasks, output_folder, *, corpus_dir, base_url, model,
                   workspace_root=None,
                   api_key='dummy', embedding_base_url=None, embedding_model=None,
                   embedding_api_key='dummy', max_steps=24, max_tokens=4096,
+                  context_window=131072, score_max_tokens=2048,
+                  compact_max_tokens=2048,
                   chat_extra_body=None,
                   request_timeout=600, debug=False, verbosity=0,
                   search_threads=1, workers=1, show_progress=False):
@@ -359,6 +440,10 @@ def run_benchmark(tasks, output_folder, *, corpus_dir, base_url, model,
         raise ValueError('search_threads must be between 1 and 8')
     if not 1 <= workers <= 64:
         raise ValueError('workers must be between 1 and 64')
+    if context_window < 4096 or max_tokens < 1 or max_tokens >= context_window:
+        raise ValueError('Invalid context window or max output tokens')
+    if context_window - max_tokens - max(512, int(context_window * 0.02)) < 512:
+        raise ValueError('max_tokens leaves no usable prompt space')
     faiss.omp_set_num_threads(search_threads)
     corpus_dir, tasks, output_folder = (require_corpus(corpus_dir), Path(tasks),
                                         Path(output_folder))
@@ -387,20 +472,24 @@ def run_benchmark(tasks, output_folder, *, corpus_dir, base_url, model,
         print(f'Runner source: {Path(__file__).resolve()}', file=sys.stderr, flush=True)
     output = output_folder / 'rule_recall_results.jsonl'
     conversation_output = output_folder / 'rule_recall_conversations.jsonl'
+    trajectory_output = output_folder / 'rule_recall_trajectories.jsonl.gz'
     summary_output = output_folder / 'rule_recall_summary.jsonl'
     workspace_root = (Path(workspace_root) if workspace_root is not None
                       else output_folder / 'rule_workspaces')
     protected = {tasks.resolve()}
     if (output_folder.resolve().is_relative_to(corpus_dir.resolve()) or
             any(path.resolve() in protected for path in
-                (output, conversation_output, summary_output))):
+                (output, conversation_output, trajectory_output, summary_output))):
         raise ValueError('Output folder must not overwrite tasks or corpus files')
     if (workspace_root.resolve() in protected or
             workspace_root.resolve().is_relative_to(corpus_dir.resolve()) or
             workspace_root.resolve() in {path.resolve() for path in
-                                         (output, conversation_output, summary_output)}):
+                                         (output, conversation_output, trajectory_output,
+                                          summary_output)}):
         raise ValueError('Task workspace must differ from tasks, corpus, and output files')
     output_folder.mkdir(parents=True, exist_ok=True)
+    trajectory_spool_dir = output_folder / '.trajectory_spool'
+    trajectory_spool_dir.mkdir(mode=0o700, exist_ok=True)
     total_tasks = None
     if show_progress:
         print('Counting benchmark tasks for progress bar...', file=sys.stderr, flush=True)
@@ -408,7 +497,11 @@ def run_benchmark(tasks, output_folder, *, corpus_dir, base_url, model,
             total_tasks = sum(bool(line.strip()) for line in task_stream)
     accumulator = ScoreAccumulator()
     task_options = {'max_steps': max_steps, 'workspace_root': workspace_root,
-                    'debug': debug, 'verbosity': verbosity}
+                    'debug': debug, 'verbosity': verbosity,
+                    'context_window': context_window, 'max_tokens': max_tokens,
+                    'score_max_tokens': score_max_tokens,
+                    'compact_max_tokens': compact_max_tokens,
+                    'trajectory_spool_dir': trajectory_spool_dir}
     if workers == 1:
         def sequential_results():
             with HFDocumentDatabase(corpus_dir, embedder) as database:
@@ -424,16 +517,36 @@ def run_benchmark(tasks, output_folder, *, corpus_dir, base_url, model,
                                         embedding_api_key, request_timeout, search_threads)
     with closing(result_rows), private_text_output(output) as result_stream, \
             private_text_output(conversation_output) as conversation_stream, \
+            private_gzip_text_output(trajectory_output) as trajectory_stream, \
             tqdm(total=total_tasks, desc='Judgments', unit='doc',
                  disable=not show_progress, dynamic_ncols=True) as progress_bar:
+        auxiliary_counts = Counter()
         for result in result_rows:
             conversation = result.pop('conversation')
+            trajectories = result.pop('trajectories')
+            spool = result.pop('trajectory_spool', None)
             result.pop('trace', None)
-            result_stream.write(json.dumps(result, ensure_ascii=False) + '\n')
-            result_stream.flush()
+            if spool:
+                with gzip.open(spool, 'rt', encoding='utf-8') as source:
+                    for line in source:
+                        trajectory_stream.write(json.dumps(
+                            {'id': result['id'], **json.loads(line)},
+                            ensure_ascii=False) + '\n')
+                Path(spool).unlink()
+            else:
+                for snapshot in trajectories:
+                    trajectory_stream.write(json.dumps({'id': result['id'], **snapshot},
+                                                       ensure_ascii=False) + '\n')
+            trajectory_stream.flush()
             conversation_stream.write(json.dumps({'id': result['id'], **conversation},
                                                  ensure_ascii=False) + '\n')
             conversation_stream.flush()
+            result_stream.write(json.dumps(result, ensure_ascii=False) + '\n')
+            result_stream.flush()
+            auxiliary_counts['chunk_scoring_calls'] += result['metrics']['chunk_scoring_calls']
+            auxiliary_counts['compactions'] += result['metrics']['compactions']
+            auxiliary_counts['llm_requests'] += result['metrics']['llm_requests']
+            auxiliary_counts['chunked_documents'] += len(conversation['document_scoring'])
             accumulator.add(result)
             if show_progress:
                 progress_bar.set_postfix(accumulator.statuses, refresh=False)
@@ -448,6 +561,7 @@ def run_benchmark(tasks, output_folder, *, corpus_dir, base_url, model,
                 else:
                     print(message, file=sys.stderr, flush=True)
     summary = accumulator.summary()
+    summary.update(auxiliary_counts)
     with private_text_output(summary_output) as summary_stream:
         summary_stream.write(json.dumps(summary, ensure_ascii=False) + '\n')
     print('Aggregate:', json.dumps(summary, ensure_ascii=False))

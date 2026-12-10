@@ -12,7 +12,7 @@ TOOL_SPECS = [
      'description': 'Embed a natural-language query and search law-document titles; return only each document id and title.',
      'arguments': {'query': 'string', 'top_k': 'integer 1..20'}},
     {'name': 'get_legal_rule',
-     'description': 'Read the full_content of a law document by document id.',
+     'description': 'Read a law document by document id. In context-limited runs, an oversized document is returned as its highest-scored chunk with partial_document=true.',
      'arguments': {'rule_id': 'string'}},
     {'name': 'check_validity',
      'description': 'Check document validity over an ISO date interval using ngay_co_hieu_luc and ngay_het_hieu_luc.',
